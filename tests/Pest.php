@@ -1,8 +1,7 @@
 <?php
 
-// use SolutionForest\FilamentFirewall\Tests\TestCase;
+declare(strict_types=1);
 
-// uses(TestCase::class)->in(
-//     __DIR__.'/Feature',
-//     __DIR__.'/Unit',
-// );
+use SolutionForest\FilamentFirewall\Tests\TestCase;
+
+uses(TestCase::class)->in(__DIR__);

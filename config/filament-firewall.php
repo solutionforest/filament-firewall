@@ -1,16 +1,184 @@
 <?php
 
-use SolutionForest\FilamentFirewall\Filament\Resources\FirewallIpResource;
-use SolutionForest\FilamentFirewall\Models\Ip;
+declare(strict_types=1);
 
 return [
-    'models' => [
-        'ip' => Ip::class,
+    /*
+    |--------------------------------------------------------------------------
+    | Master switch
+    |--------------------------------------------------------------------------
+    */
+    'enabled' => (bool) env('FILAMENT_FIREWALL_ENABLED', true),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cache store & key prefix (Octane-safe, zero DB queries on hot path)
+    |--------------------------------------------------------------------------
+    */
+    'cache' => [
+        // Null uses the application's default cache store (use Redis/Valkey in multi-instance setups).
+        'store' => env('FILAMENT_FIREWALL_CACHE_STORE'),
+        'prefix' => 'filament_firewall',
+        'rules_ttl_seconds' => 300,
     ],
-    'resources' => [
-        FirewallIpResource::class,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Proxy-aware IP resolution
+    |--------------------------------------------------------------------------
+    | IPs / CIDR ranges of trusted proxies/CDNs. When the immediate request IP
+    | matches one of these, X-Forwarded-For is walked right-to-left past trusted
+    | hops to extract the real client IP. Leave empty when Laravel's TrustProxies
+    | already rewrites request()->ip().
+    */
+    'trusted_proxies' => [],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Bypass lists (never blocked or auto-banned)
+    |--------------------------------------------------------------------------
+    */
+    'bypass' => [
+        'ips' => [
+            '127.0.0.1',
+            '::1',
+        ],
+        // Glob-style path patterns (leading slash optional) always allowed through the firewall.
+        'paths' => [
+            'up',
+            '.well-known/*',
+        ],
     ],
-    'skip_whitelist_range' => [
-        '127.0.0.1',
+
+    /*
+    |--------------------------------------------------------------------------
+    | Attack probe detection (cheap 404 on scanner paths)
+    |--------------------------------------------------------------------------
+    */
+    'probes' => [
+        'enabled' => true,
+        'status_code' => 404,
+        'patterns' => [
+            'wp-login.php',
+            'wp-admin',
+            'wp-admin/*',
+            'wp-includes/*',
+            'wp-content/*',
+            'xmlrpc.php',
+            '.env',
+            '.env.*',
+            '.git',
+            '.git/*',
+            '.svn/*',
+            '.hg/*',
+            '.aws/*',
+            '.ssh/*',
+            'phpmyadmin',
+            'phpmyadmin/*',
+            'pma/*',
+            'vendor/*',
+            'cgi-bin/*',
+            'eval-stdin.php',
+            'phpunit/*',
+            'actuator/*',
+            'config.php',
+            'wlwmanifest.xml',
+        ],
+        // Additional application-specific patterns.
+        'extra_patterns' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cache-backed Auto-Ban (fail2ban style)
+    |--------------------------------------------------------------------------
+    */
+    'auto_ban' => [
+        'enabled' => true,
+        // Number of probe / rate-limit strikes within `window_minutes` before banning the IP.
+        'threshold' => 5,
+        'window_minutes' => 10,
+        'duration_minutes' => 60,
+        // Persist auto-bans as expiring FirewallRule rows so admins can inspect & unban them in Filament.
+        'persist_rule' => true,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Rate limiting (applies to origin requests reaching ProtectWithFirewall)
+    |--------------------------------------------------------------------------
+    */
+    'rate_limit' => [
+        'enabled' => true,
+        'max_attempts' => 120,
+        'decay_seconds' => 60,
+        // Count rate-limit violations toward auto-ban strikes.
+        'count_toward_auto_ban' => false,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Security headers middleware
+    |--------------------------------------------------------------------------
+    */
+    'headers' => [
+        'enabled' => true,
+        'x_content_type_options' => 'nosniff',
+        'referrer_policy' => 'strict-origin-when-cross-origin',
+        'permissions_policy' => 'camera=(), microphone=(), geolocation=()',
+        // Applied only when the response does not already set X-Frame-Options or CSP frame-ancestors.
+        'x_frame_options' => 'SAMEORIGIN',
+        // Applied only on HTTPS requests. Set to null to disable HSTS.
+        'strict_transport_security' => 'max-age=31536000; includeSubDomains',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Blocked request event logging
+    |--------------------------------------------------------------------------
+    */
+    'events' => [
+        'enabled' => true,
+        // Throttle identical (ip, reason) DB inserts per window so attack floods never overwhelm SQL.
+        'dedupe_seconds' => 60,
+        'retention_days' => 30,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Filament admin authorization & navigation
+    |--------------------------------------------------------------------------
+    */
+    'authorization' => [
+        // Gate ability required to view firewall rules/events (null = any panel user; override per panel via plugin).
+        'view' => null,
+        // Gate ability required to create/edit/delete/unban rules (falls back to `view`).
+        'manage' => null,
+    ],
+
+    'navigation' => [
+        'group' => 'Security',
+        'rules_sort' => 90,
+        'events_sort' => 91,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Optional integrations & scheduled maintenance
+    |--------------------------------------------------------------------------
+    */
+    'integrations' => [
+        'loginguard' => [
+            // When solution-forest/filament-loginguard fires LoginLockedOut, auto-ban that IP at the firewall layer.
+            'auto_ban_on_lockout' => true,
+            'ban_minutes' => 60,
+        ],
+    ],
+
+    'maintenance' => [
+        'cleanup' => [
+            'enabled' => false,
+            'expression' => '0 3 * * *',
+        ],
     ],
 ];

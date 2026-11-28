@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SolutionForest\FilamentFirewall\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response as LaravelResponse;
+use SolutionForest\FilamentFirewall\Enums\FirewallMode;
+use SolutionForest\FilamentFirewall\FilamentFirewall;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * Protect mode middleware (default): allows normal visitors while blocking deny rules,
+ * cache-backed auto-bans, scanner probes, and excessive origin traffic without starting a session.
+ */
+class ProtectWithFirewall
+{
+    public function __construct(
+        private readonly FilamentFirewall $firewall,
+    ) {}
+
+    /**
+     * @param  Closure(Request): Response  $next
+     */
+    public function handle(Request $request, Closure $next, ?string $scope = null): Response
+    {
+        $decision = $this->firewall->evaluate(
+            request: $request,
+            mode: $this->mode(),
+            scope: $scope,
+        );
+
+        if (! $decision->allowed) {
+            $message = match ($decision->statusCode) {
+                404 => 'Not Found',
+                429 => 'Too Many Requests',
+                default => 'Forbidden',
+            };
+
+            return new LaravelResponse($message, $decision->statusCode, [
+                'Content-Type' => 'text/plain; charset=UTF-8',
+                'Cache-Control' => 'no-store, private',
+            ]);
+        }
+
+        return $next($request);
+    }
+
+    protected function mode(): FirewallMode
+    {
+        return FirewallMode::Protect;
+    }
+}

@@ -1,57 +1,141 @@
 <?php
 
+declare(strict_types=1);
+
 namespace SolutionForest\FilamentFirewall;
 
-use Illuminate\Support\Collection;
-use SolutionForest\FilamentFirewall\Models\Ip;
-use Symfony\Component\HttpFoundation\IpUtils;
+use Closure;
+use Illuminate\Http\Request;
+use SolutionForest\FilamentFirewall\Data\FirewallDecision;
+use SolutionForest\FilamentFirewall\Enums\FirewallMode;
+use SolutionForest\FilamentFirewall\Models\FirewallRule;
+use SolutionForest\FilamentFirewall\Services\AutoBanService;
+use SolutionForest\FilamentFirewall\Services\FirewallEvaluator;
+use SolutionForest\FilamentFirewall\Services\RuleRepository;
+use SolutionForest\FilamentFirewall\Support\IpAddress;
 
-class FilamentFirewall
+/**
+ * Facade manager for Filament Firewall: programmatic allow/deny checks, banning/unbanning,
+ * cache invalidation, and pluggable multi-tenant / multi-site scope resolution.
+ */
+final class FilamentFirewall
 {
-    public function getWhiteList(): Collection
+    /** @var (Closure(Request): ?string)|null */
+    private static ?Closure $requestScopeResolver = null;
+
+    public function __construct(
+        private readonly RuleRepository $rules,
+        private readonly AutoBanService $autoBan,
+        private readonly FirewallEvaluator $evaluator,
+    ) {}
+
+    /**
+     * Register a boot-time callback that resolves the tenant/site scope for an incoming HTTP request
+     * (e.g. `fn (Request $request): ?string => $site ? 'site:'.$site->id : null`).
+     *
+     * @param  (Closure(Request): ?string)|null  $resolver
+     */
+    public function resolveScopeUsing(?Closure $resolver): void
     {
-        return $this->getFirewallIpModel()::query()->where('blocked', false)->get();
+        self::$requestScopeResolver = $resolver;
     }
 
-    public function withinWhitelist($ip): bool
+    public function resolveScope(Request $request): ?string
     {
-        $list = $this->getWhiteList()
-            ->map(function ($record) {
-                $ip = $record->ip;
-                if ($record->prefix_size !== null) {
-                    $ip = (string) str($ip)->finish('/')->finish($record->prefix_size);
-                }
+        if (! self::$requestScopeResolver instanceof Closure) {
+            return null;
+        }
 
-                return $ip;
-            })
-            ->toArray();
+        $scope = (self::$requestScopeResolver)($request);
 
-        return IpUtils::checkIp($ip, $list);
+        return is_string($scope) && trim($scope) !== '' ? trim($scope) : null;
     }
 
-    public function getBlackList(): Collection
-    {
-        return $this->getFirewallIpModel()::blocked()->get();
+    public function evaluate(
+        Request $request,
+        FirewallMode $mode = FirewallMode::Protect,
+        ?string $scope = null,
+        bool $applyRateLimit = true,
+    ): FirewallDecision {
+        return $this->evaluator->evaluate(
+            request: $request,
+            mode: $mode,
+            scope: $scope ?? $this->resolveScope($request),
+            applyRateLimit: $applyRateLimit,
+        );
     }
 
-    public function withinBlackList($ip): bool
+    public function withinAllowlist(string $ip, ?string $scope = null): bool
     {
-        $list = $this->getBlackList()
-            ->map(function ($record) {
-                $ip = $record->ip;
-                if ($record->prefix_size !== null) {
-                    $ip = (string) str($ip)->finish('/')->finish($record->prefix_size);
-                }
+        $canonical = IpAddress::normalize($ip);
 
-                return $ip;
-            })
-            ->toArray();
+        if ($canonical === '') {
+            return false;
+        }
 
-        return IpUtils::checkIp($ip, $list);
+        if ($this->evaluator->isBypassedIp($canonical)) {
+            return true;
+        }
+
+        return IpAddress::matches($canonical, $this->rules->activeCidrs($scope)['allow']);
     }
 
-    public function getFirewallIpModel(): string
+    public function withinBlocklist(string $ip, ?string $scope = null): bool
     {
-        return config('filament-firewall.models.ip', Ip::class);
+        $canonical = IpAddress::normalize($ip);
+
+        if ($canonical === '') {
+            return false;
+        }
+
+        if ($this->autoBan->isBanned($canonical, $scope)) {
+            return true;
+        }
+
+        return IpAddress::matches($canonical, $this->rules->activeCidrs($scope)['deny']);
+    }
+
+    /**
+     * Guard against an admin accidentally locking themselves out by adding a Deny rule covering their own IP.
+     */
+    public function wouldLockOutCurrentRequest(string $ip, ?int $prefixSize, ?string $scope = null, ?Request $request = null): bool
+    {
+        $currentIp = IpAddress::fromRequest($request);
+
+        if ($currentIp === '' || $this->evaluator->isBypassedIp($currentIp)) {
+            return false;
+        }
+
+        if ($this->withinAllowlist($currentIp, $scope)) {
+            return false;
+        }
+
+        try {
+            $cidr = IpAddress::formatCidr($ip, $prefixSize);
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+
+        return IpAddress::matches($currentIp, [$cidr]);
+    }
+
+    public function ban(
+        string $ip,
+        int $minutes = 60,
+        string $reason = 'Banned',
+        string $source = FirewallRule::SOURCE_MANUAL,
+        ?string $scope = null,
+    ): void {
+        $this->autoBan->ban($ip, $minutes, $reason, $source, $scope);
+    }
+
+    public function unban(string $ip, ?string $scope = null): int
+    {
+        return $this->autoBan->unban($ip, $scope);
+    }
+
+    public function invalidateCache(?string $scope = null): void
+    {
+        $this->rules->invalidate($scope);
     }
 }

@@ -1,22 +1,225 @@
 <?php
 
+declare(strict_types=1);
+
 namespace SolutionForest\FilamentFirewall;
 
+use Closure;
 use Filament\Contracts\Plugin;
 use Filament\Facades\Filament;
 use Filament\Panel;
+use Illuminate\Contracts\Auth\Authenticatable;
+use SolutionForest\FilamentFirewall\Enums\FirewallMode;
+use SolutionForest\FilamentFirewall\Filament\Resources\FirewallEventResource;
+use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource;
+use SolutionForest\FilamentFirewall\Middleware\AllowlistFirewall;
+use SolutionForest\FilamentFirewall\Middleware\ProtectWithFirewall;
+use SolutionForest\FilamentFirewall\Middleware\SecurityHeaders;
 
+/**
+ * Multi-panel, multi-tenant Filament v5 plugin for Solution Forest Filament Firewall.
+ */
 class FilamentFirewallPlugin implements Plugin
 {
+    protected bool $rulesResourceEnabled = true;
+
+    protected bool $eventsResourceEnabled = true;
+
+    protected ?FirewallMode $panelFirewallMode = null;
+
+    protected bool $panelSecurityHeaders = false;
+
+    protected ?string $navigationGroup = null;
+
+    protected ?int $rulesNavigationSort = null;
+
+    protected ?int $eventsNavigationSort = null;
+
+    /** @var (Closure(Authenticatable): bool)|null */
+    protected ?Closure $authorizeViewUsing = null;
+
+    /** @var (Closure(Authenticatable): bool)|null */
+    protected ?Closure $authorizeManageUsing = null;
+
+    /** @var (Closure(): ?string)|null */
+    protected ?Closure $scopeUsing = null;
+
     public function getId(): string
     {
-        return 'filament-firewall-plugin';
+        return 'filament-firewall';
+    }
+
+    public function rulesResource(bool $condition = true): static
+    {
+        $this->rulesResourceEnabled = $condition;
+
+        return $this;
+    }
+
+    public function eventsResource(bool $condition = true): static
+    {
+        $this->eventsResourceEnabled = $condition;
+
+        return $this;
+    }
+
+    public function protectPanel(FirewallMode $mode = FirewallMode::Protect, bool $securityHeaders = false): static
+    {
+        $this->panelFirewallMode = $mode;
+        $this->panelSecurityHeaders = $securityHeaders;
+
+        return $this;
+    }
+
+    public function navigationGroup(?string $group): static
+    {
+        $this->navigationGroup = $group;
+
+        return $this;
+    }
+
+    public function navigationSort(?int $rulesSort, ?int $eventsSort = null): static
+    {
+        $this->rulesNavigationSort = $rulesSort;
+        $this->eventsNavigationSort = $eventsSort ?? ($rulesSort !== null ? $rulesSort + 1 : null);
+
+        return $this;
+    }
+
+    /**
+     * @param  (Closure(Authenticatable): bool)|null  $callback
+     */
+    public function authorizeViewUsing(?Closure $callback): static
+    {
+        $this->authorizeViewUsing = $callback;
+
+        return $this;
+    }
+
+    /**
+     * @param  (Closure(Authenticatable): bool)|null  $callback
+     */
+    public function authorizeManageUsing(?Closure $callback): static
+    {
+        $this->authorizeManageUsing = $callback;
+
+        return $this;
+    }
+
+    /**
+     * Optional callback returning the active scope string for this panel (e.g. `site:42` in a multi-tenant panel,
+     * or `null` for global rules).
+     *
+     * @param  (Closure(): ?string)|null  $callback
+     */
+    public function scopeUsing(?Closure $callback): static
+    {
+        $this->scopeUsing = $callback;
+
+        return $this;
+    }
+
+    public function hasRulesResource(): bool
+    {
+        return $this->rulesResourceEnabled;
+    }
+
+    public function hasEventsResource(): bool
+    {
+        return $this->eventsResourceEnabled;
+    }
+
+    public function getNavigationGroup(): ?string
+    {
+        if ($this->navigationGroup !== null) {
+            return $this->navigationGroup;
+        }
+
+        $configured = config('filament-firewall.navigation.group', 'Security');
+
+        return is_string($configured) && trim($configured) !== '' ? trim($configured) : null;
+    }
+
+    public function getRulesNavigationSort(): ?int
+    {
+        if ($this->rulesNavigationSort !== null) {
+            return $this->rulesNavigationSort;
+        }
+
+        $configured = config('filament-firewall.navigation.rules_sort', 90);
+
+        return is_int($configured) ? $configured : (is_numeric($configured) ? (int) $configured : 90);
+    }
+
+    public function getEventsNavigationSort(): ?int
+    {
+        if ($this->eventsNavigationSort !== null) {
+            return $this->eventsNavigationSort;
+        }
+
+        $configured = config('filament-firewall.navigation.events_sort', 91);
+
+        return is_int($configured) ? $configured : (is_numeric($configured) ? (int) $configured : 91);
+    }
+
+    /**
+     * @return (Closure(Authenticatable): bool)|null
+     */
+    public function getAuthorizeViewCallback(): ?Closure
+    {
+        return $this->authorizeViewUsing;
+    }
+
+    /**
+     * @return (Closure(Authenticatable): bool)|null
+     */
+    public function getAuthorizeManageCallback(): ?Closure
+    {
+        return $this->authorizeManageUsing ?? $this->authorizeViewUsing;
+    }
+
+    public function resolvePanelScope(): ?string
+    {
+        if (! $this->scopeUsing instanceof Closure) {
+            return null;
+        }
+
+        $scope = ($this->scopeUsing)();
+
+        return is_string($scope) && trim($scope) !== '' ? trim($scope) : null;
     }
 
     public function register(Panel $panel): void
     {
-        $resources = config('filament-firewall.resources', []);
-        $panel->resources($resources);
+        $resources = [];
+
+        if ($this->rulesResourceEnabled) {
+            $resources[] = FirewallRuleResource::class;
+        }
+
+        if ($this->eventsResourceEnabled) {
+            $resources[] = FirewallEventResource::class;
+        }
+
+        if ($resources !== []) {
+            $panel->resources($resources);
+        }
+
+        $middleware = [];
+
+        if ($this->panelFirewallMode === FirewallMode::Allowlist) {
+            $middleware[] = AllowlistFirewall::class;
+        } elseif ($this->panelFirewallMode === FirewallMode::Protect) {
+            $middleware[] = ProtectWithFirewall::class;
+        }
+
+        if ($this->panelSecurityHeaders) {
+            $middleware[] = SecurityHeaders::class;
+        }
+
+        if ($middleware !== []) {
+            $panel->middleware($middleware);
+        }
     }
 
     public function boot(Panel $panel): void
@@ -26,14 +229,40 @@ class FilamentFirewallPlugin implements Plugin
 
     public static function make(): static
     {
-        return app(static::class);
+        /** @var static $plugin */
+        $plugin = app(static::class);
+
+        return $plugin;
+    }
+
+    public static function get(): static
+    {
+        /** @var static $plugin */
+        $plugin = filament(static::make()->getId());
+
+        return $plugin;
     }
 
     /**
-     * @return ?Plugin
+     * Return this plugin for the active Filament panel, or null when no panel is active
+     * or the active panel does not register FilamentFirewallPlugin.
      */
-    public static function get()
+    public static function current(): ?static
     {
-        return Filament::getPlugin(app(static::class)->getId()); // return filament(app(static::class)->getId());
+        $panel = Filament::getCurrentPanel();
+
+        if (! $panel instanceof Panel) {
+            return null;
+        }
+
+        $id = static::make()->getId();
+
+        if (! $panel->hasPlugin($id)) {
+            return null;
+        }
+
+        $plugin = $panel->getPlugin($id);
+
+        return $plugin instanceof static ? $plugin : null;
     }
 }
