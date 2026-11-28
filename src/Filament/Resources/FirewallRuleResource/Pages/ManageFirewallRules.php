@@ -6,6 +6,7 @@ namespace SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResourc
 
 use Filament\Actions\CreateAction;
 use Filament\Resources\Pages\ManageRecords;
+use Illuminate\Contracts\Support\Htmlable;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource;
 use SolutionForest\FilamentFirewall\FilamentFirewallPlugin;
 use SolutionForest\FilamentFirewall\Models\FirewallRule;
@@ -14,6 +15,11 @@ use SolutionForest\FilamentFirewall\Support\AuthorizesFirewall;
 class ManageFirewallRules extends ManageRecords
 {
     protected static string $resource = FirewallRuleResource::class;
+
+    public function getSubheading(): string|Htmlable|null
+    {
+        return AuthorizesFirewall::manageNotice() ?? parent::getSubheading();
+    }
 
     protected function getHeaderActions(): array
     {

@@ -150,9 +150,12 @@ return [
     |--------------------------------------------------------------------------
     */
     'authorization' => [
-        // Gate ability required to view firewall rules/events (null = any panel user; override per panel via plugin).
+        // Gate ability required to view firewall rules/events (null = any authenticated panel user;
+        // override per panel via ->authorizeViewUsing()).
         'view' => null,
-        // Gate ability required to create/edit/delete/unban rules (falls back to `view`).
+        // Gate ability required to create/edit/delete rules and ban/allow/unban IPs (falls back to `view`).
+        // SECURE DEFAULT: when neither this, `view`, nor a plugin callback is configured, management is DENIED
+        // and the resources are read-only.
         'manage' => null,
     ],
 

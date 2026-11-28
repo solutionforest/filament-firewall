@@ -33,6 +33,9 @@ return [
     'action' => [
         'fillMyIp' => 'Fill my IP',
     ],
+    'authorization' => [
+        'manage_not_configured' => 'Read-only: managing firewall rules is disabled until you configure authorizeManageUsing() on the plugin or the filament-firewall.authorization.manage Gate ability.',
+    ],
     'validation' => [
         'self_lockout' => 'This deny rule matches your current IP address and would lock you out.',
     ],

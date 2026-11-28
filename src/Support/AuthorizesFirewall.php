@@ -10,6 +10,13 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Auth;
 use SolutionForest\FilamentFirewall\FilamentFirewallPlugin;
 
+/**
+ * Secure-by-default authorization:
+ * - Viewing rules/events: any authenticated panel user unless a view ability/callback is configured.
+ * - Managing (create/edit/delete rules, ban/allow/unban): DENIED until a manage (or view) ability/callback
+ *   is explicitly configured via `authorizeManageUsing()` / `authorizeViewUsing()` or the
+ *   `filament-firewall.authorization.manage` / `.view` config keys.
+ */
 final class AuthorizesFirewall
 {
     public static function canView(): bool
@@ -20,7 +27,13 @@ final class AuthorizesFirewall
             return self::evaluateCallback($callback);
         }
 
-        return self::allows(self::configAbility('view'));
+        $ability = self::configAbility('view');
+
+        if ($ability === null) {
+            return self::currentUser() instanceof Authenticatable;
+        }
+
+        return self::allows($ability);
     }
 
     public static function canManage(): bool
@@ -31,13 +44,46 @@ final class AuthorizesFirewall
             return self::evaluateCallback($callback);
         }
 
-        return self::allows(self::configAbility('manage') ?? self::configAbility('view'));
+        $ability = self::configAbility('manage') ?? self::configAbility('view');
+
+        // Nothing configured: deny management rather than letting every panel user edit the firewall.
+        return $ability !== null && self::allows($ability);
     }
 
+    /**
+     * Whether any manage authorization (callback or Gate ability) has been configured for the current panel.
+     */
+    public static function isManageConfigured(): bool
+    {
+        return FilamentFirewallPlugin::current()?->getAuthorizeManageCallback() instanceof Closure
+            || self::configAbility('manage') !== null
+            || self::configAbility('view') !== null;
+    }
+
+    /**
+     * Notice shown to viewers when management is disabled because no authorization has been configured.
+     */
+    public static function manageNotice(): ?string
+    {
+        if (self::isManageConfigured() || ! self::canView()) {
+            return null;
+        }
+
+        $key = 'filament-firewall::filament-firewall.authorization.manage_not_configured';
+        $translated = trans($key);
+
+        return is_string($translated) && $translated !== $key
+            ? $translated
+            : 'Read-only: managing firewall rules is disabled until you configure authorizeManageUsing() on the plugin or the filament-firewall.authorization.manage Gate ability.';
+    }
+
+    /**
+     * Check a Gate ability for the current user. A null/empty ability never grants access on its own.
+     */
     public static function allows(?string $ability): bool
     {
         if ($ability === null || trim($ability) === '') {
-            return true;
+            return false;
         }
 
         $user = self::currentUser();
