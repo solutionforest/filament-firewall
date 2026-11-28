@@ -18,15 +18,16 @@ final class ProbeDetector
             return false;
         }
 
-        $rawUri = $request->getRequestUri();
-        $decodedUri = strtolower(rawurldecode($rawUri));
+        // Only the decoded path is inspected: query strings legitimately carry `../` (search terms,
+        // relative links, return URLs), so matching them caused false strikes and auto-bans.
+        $decodedPath = strtolower(rawurldecode($request->getPathInfo()));
 
-        // Detect path traversal attempts (../ or ..\) even in encoded form.
-        if (str_contains($decodedUri, '../') || str_contains($decodedUri, '..\\') || str_contains($decodedUri, "\0")) {
+        // Detect path traversal attempts (../ or ..\) and NUL bytes, even in encoded form.
+        if (str_contains($decodedPath, '../') || str_contains($decodedPath, '..\\') || str_contains($decodedPath, "\0")) {
             return true;
         }
 
-        $path = ltrim(strtolower(rawurldecode($request->getPathInfo())), '/');
+        $path = ltrim($decodedPath, '/');
 
         if ($path === '') {
             return false;
