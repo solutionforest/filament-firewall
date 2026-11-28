@@ -101,6 +101,20 @@ final class FirewallRule extends Model
         return IpAddress::formatCidr($this->ip, $this->prefix_size);
     }
 
+    /**
+     * Human-readable CIDR that never throws (e.g. for a hand-edited row with an out-of-range prefix).
+     */
+    public function displayCidr(): string
+    {
+        try {
+            return $this->cidr();
+        } catch (\InvalidArgumentException) {
+            return $this->prefix_size === null
+                ? $this->ip
+                : sprintf('%s/%d (invalid prefix)', $this->ip, $this->prefix_size);
+        }
+    }
+
     public function isExpired(): bool
     {
         return $this->expires_at instanceof Carbon && $this->expires_at->isPast();

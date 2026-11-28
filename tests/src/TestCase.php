@@ -23,6 +23,7 @@ use Orchestra\Testbench\TestCase as Orchestra;
 use RyanChandler\BladeCaptureDirective\BladeCaptureDirectiveServiceProvider;
 use SolutionForest\FilamentFirewall\Facades\FilamentFirewall;
 use SolutionForest\FilamentFirewall\FilamentFirewallServiceProvider;
+use SolutionForest\FilamentFirewall\Tests\Fixtures\AdminPanelProvider;
 use SolutionForest\FilamentFirewall\Tests\Fixtures\TestUser;
 
 class TestCase extends Orchestra
@@ -66,6 +67,8 @@ class TestCase extends Orchestra
         ];
 
         sort($providers);
+
+        $providers[] = AdminPanelProvider::class;
 
         return $providers;
     }

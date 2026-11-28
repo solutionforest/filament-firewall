@@ -226,7 +226,7 @@ class FirewallRuleResource extends Resource
             ->columns([
                 TextColumn::make('ip')
                     ->label(self::trans('filament-firewall::filament-firewall.table.column.ip', 'IP / CIDR'))
-                    ->formatStateUsing(static fn (FirewallRule $record): string => $record->cidr())
+                    ->formatStateUsing(static fn (FirewallRule $record): string => $record->displayCidr())
                     ->searchable()
                     ->sortable(),
 
