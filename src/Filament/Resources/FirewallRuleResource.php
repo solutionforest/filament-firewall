@@ -17,6 +17,7 @@ use Filament\Actions\RestoreBulkAction;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -29,6 +30,8 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
+use Illuminate\Support\Carbon;
+use SolutionForest\FilamentFirewall\Enums\FirewallMode;
 use SolutionForest\FilamentFirewall\Enums\RuleAction;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource\Pages\ManageFirewallRules;
 use SolutionForest\FilamentFirewall\FilamentFirewall;
@@ -135,7 +138,7 @@ class FirewallRuleResource extends Resource
                     ->default(static fn (): string => IpAddress::fromRequest())
                     ->rules([
                         'ip',
-                        static fn (Get $get): Closure => static function (string $attribute, mixed $value, Closure $fail) use ($get): void {
+                        static fn (Get $get, ?Model $record): Closure => static function (string $attribute, mixed $value, Closure $fail) use ($get, $record): void {
                             if (! is_string($value) || ! IpAddress::isValid($value)) {
                                 return;
                             }
@@ -145,12 +148,32 @@ class FirewallRuleResource extends Resource
                                 ? $rawAction->value
                                 : (is_string($rawAction) ? $rawAction : RuleAction::Deny->value);
 
+                            $rawPrefix = $get('prefix_size');
+                            $prefix = is_numeric($rawPrefix) ? (int) $rawPrefix : null;
+
+                            // Editing an Allow rule on an Allowlist-protected panel must not drop the admin's own access.
+                            if ($record instanceof FirewallRule && $record->exists) {
+                                $replacement = null;
+
+                                if ($action === RuleAction::Allow->value && ! self::stateIsExpired($get('expires_at'))) {
+                                    try {
+                                        $replacement = IpAddress::formatCidr($value, $prefix);
+                                    } catch (\InvalidArgumentException) {
+                                        $replacement = null;
+                                    }
+                                }
+
+                                if (self::wouldLockOutByChanging([$record], $replacement)) {
+                                    $fail(self::allowLockoutMessage());
+
+                                    return;
+                                }
+                            }
+
                             if ($action !== RuleAction::Deny->value) {
                                 return;
                             }
 
-                            $rawPrefix = $get('prefix_size');
-                            $prefix = is_numeric($rawPrefix) ? (int) $rawPrefix : null;
                             $scope = FilamentFirewallPlugin::current()?->resolvePanelScope();
 
                             if (app(FilamentFirewall::class)->wouldLockOutCurrentRequest($value, $prefix, $scope)) {
@@ -277,12 +300,20 @@ class FirewallRuleResource extends Resource
             ])
             ->recordActions([
                 EditAction::make()->visible(static fn (): bool => AuthorizesFirewall::canManage()),
-                DeleteAction::make()->visible(static fn (): bool => AuthorizesFirewall::canManage()),
+                DeleteAction::make()
+                    ->visible(static fn (): bool => AuthorizesFirewall::canManage())
+                    ->before(static function (DeleteAction $action, FirewallRule $record): void {
+                        self::refuseAllowlistLockout($action, [$record]);
+                    }),
                 ForceDeleteAction::make()->visible(static fn (): bool => AuthorizesFirewall::canManage()),
                 RestoreAction::make()->visible(static fn (): bool => AuthorizesFirewall::canManage()),
             ])
             ->toolbarActions([
-                DeleteBulkAction::make()->visible(static fn (): bool => AuthorizesFirewall::canManage()),
+                DeleteBulkAction::make()
+                    ->visible(static fn (): bool => AuthorizesFirewall::canManage())
+                    ->before(static function (DeleteBulkAction $action, iterable $records): void {
+                        self::refuseAllowlistLockout($action, $records);
+                    }),
                 ForceDeleteBulkAction::make()->visible(static fn (): bool => AuthorizesFirewall::canManage()),
                 RestoreBulkAction::make()->visible(static fn (): bool => AuthorizesFirewall::canManage()),
             ]);
@@ -315,6 +346,78 @@ class FirewallRuleResource extends Resource
         return [
             'index' => ManageFirewallRules::route('/'),
         ];
+    }
+
+    /**
+     * Whether deleting these rules (or replacing them with `$replacementCidr`) would remove the Allow rule that
+     * admits the current admin to an Allowlist-protected panel.
+     *
+     * @param  iterable<mixed>  $records
+     */
+    public static function wouldLockOutByChanging(iterable $records, ?string $replacementCidr = null): bool
+    {
+        $plugin = FilamentFirewallPlugin::current();
+
+        if ($plugin === null || $plugin->getPanelFirewallMode() !== FirewallMode::Allowlist) {
+            return false;
+        }
+
+        $ids = [];
+
+        foreach ($records as $record) {
+            if ($record instanceof FirewallRule && $record->action === RuleAction::Allow && ! $record->trashed() && ! $record->isExpired()) {
+                $ids[] = $record->id;
+            }
+        }
+
+        if ($ids === []) {
+            return false;
+        }
+
+        return app(FilamentFirewall::class)->wouldLoseAllowlistAccess($ids, $replacementCidr, $plugin->resolveFirewallScope());
+    }
+
+    /**
+     * @param  iterable<mixed>  $records
+     */
+    private static function refuseAllowlistLockout(Action $action, iterable $records): void
+    {
+        if (! self::wouldLockOutByChanging($records)) {
+            return;
+        }
+
+        Notification::make()
+            ->danger()
+            ->title(self::trans('filament-firewall::filament-firewall.notification.self_lockout_title', 'Refused self-lockout'))
+            ->body(self::allowLockoutMessage())
+            ->send();
+
+        $action->cancel();
+    }
+
+    private static function allowLockoutMessage(): string
+    {
+        return self::trans(
+            'filament-firewall::filament-firewall.validation.self_lockout_allow',
+            'This Allow rule admits your current IP address to this Allowlist-protected panel; changing or removing it would lock you out.',
+        );
+    }
+
+    private static function stateIsExpired(mixed $state): bool
+    {
+        if ($state instanceof \DateTimeInterface) {
+            return $state->getTimestamp() <= time();
+        }
+
+        if (! is_string($state) || trim($state) === '') {
+            return false;
+        }
+
+        try {
+            return Carbon::parse($state)->isPast();
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     private static function trans(string $key, string $fallback): string

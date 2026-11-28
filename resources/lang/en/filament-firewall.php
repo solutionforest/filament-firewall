@@ -38,5 +38,9 @@ return [
     ],
     'validation' => [
         'self_lockout' => 'This deny rule matches your current IP address and would lock you out.',
+        'self_lockout_allow' => 'This Allow rule admits your current IP address to this Allowlist-protected panel; changing or removing it would lock you out.',
+    ],
+    'notification' => [
+        'self_lockout_title' => 'Refused self-lockout',
     ],
 ];

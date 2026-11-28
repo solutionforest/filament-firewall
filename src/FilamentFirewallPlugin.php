@@ -9,6 +9,7 @@ use Filament\Contracts\Plugin;
 use Filament\Facades\Filament;
 use Filament\Panel;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Http\Request;
 use SolutionForest\FilamentFirewall\Enums\FirewallMode;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallEventResource;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource;
@@ -186,6 +187,19 @@ class FilamentFirewallPlugin implements Plugin
     public function getPanelFirewallMode(): ?FirewallMode
     {
         return $this->panelFirewallMode;
+    }
+
+    /**
+     * Scope the panel firewall middleware evaluates with: this panel's scopeUsing() when set,
+     * otherwise the global FilamentFirewall::resolveScopeUsing() resolver.
+     */
+    public function resolveFirewallScope(?Request $request = null): ?string
+    {
+        if ($this->hasScopeResolver()) {
+            return $this->resolvePanelScope();
+        }
+
+        return app(FilamentFirewall::class)->resolveScope($request ?? request());
     }
 
     public function resolvePanelScope(): ?string

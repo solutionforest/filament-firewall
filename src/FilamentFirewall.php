@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace SolutionForest\FilamentFirewall;
 
 use Closure;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use SolutionForest\FilamentFirewall\Data\FirewallDecision;
 use SolutionForest\FilamentFirewall\Enums\FirewallMode;
+use SolutionForest\FilamentFirewall\Enums\RuleAction;
 use SolutionForest\FilamentFirewall\Models\FirewallRule;
 use SolutionForest\FilamentFirewall\Services\AutoBanService;
 use SolutionForest\FilamentFirewall\Services\FirewallEvaluator;
@@ -118,6 +121,60 @@ final class FilamentFirewall
         }
 
         return IpAddress::matches($currentIp, [$cidr]);
+    }
+
+    /**
+     * Allowlist-mode guard: would removing (or editing) these Allow rules leave the current client IP without
+     * any active Allow rule, i.e. lock the admin out of an Allowlist-protected panel?
+     *
+     * @param  list<int>  $removedRuleIds  Allow rules being deleted or edited.
+     * @param  string|null  $replacementCidr  CIDR an edited rule will allow afterwards (null when it no longer allows).
+     */
+    public function wouldLoseAllowlistAccess(array $removedRuleIds, ?string $replacementCidr = null, ?string $scope = null, ?Request $request = null): bool
+    {
+        $currentIp = IpAddress::fromRequest($request);
+
+        if ($currentIp === '' || $this->evaluator->isBypassedIp($currentIp)) {
+            return false;
+        }
+
+        // Not currently admitted by an Allow rule: these changes cannot be what locks the admin out.
+        if (! IpAddress::matches($currentIp, $this->rules->activeCidrs($scope)['allow'])) {
+            return false;
+        }
+
+        $remaining = [];
+
+        try {
+            $rows = FirewallRule::query()
+                ->active()
+                ->where('action', RuleAction::Allow->value)
+                ->where(static function (Builder $query) use ($scope): void {
+                    $query->whereNull('scope');
+
+                    if ($scope !== null) {
+                        $query->orWhere('scope', $scope);
+                    }
+                })
+                ->when($removedRuleIds !== [], static fn (Builder $query): Builder => $query->whereKeyNot($removedRuleIds))
+                ->get(['id', 'ip', 'prefix_size']);
+        } catch (QueryException) {
+            return false;
+        }
+
+        foreach ($rows as $row) {
+            try {
+                $remaining[] = $row->cidr();
+            } catch (\InvalidArgumentException) {
+                continue;
+            }
+        }
+
+        if ($replacementCidr !== null && $replacementCidr !== '') {
+            $remaining[] = $replacementCidr;
+        }
+
+        return ! IpAddress::matches($currentIp, $remaining);
     }
 
     public function ban(

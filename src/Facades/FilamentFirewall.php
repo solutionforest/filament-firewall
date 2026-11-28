@@ -19,6 +19,7 @@ use SolutionForest\FilamentFirewall\Models\FirewallRule;
  * @method static bool withinAllowlist(string $ip, ?string $scope = null)
  * @method static bool withinBlocklist(string $ip, ?string $scope = null)
  * @method static bool wouldLockOutCurrentRequest(string $ip, ?int $prefixSize, ?string $scope = null, ?Request $request = null)
+ * @method static bool wouldLoseAllowlistAccess(list<int> $removedRuleIds, ?string $replacementCidr = null, ?string $scope = null, ?Request $request = null)
  * @method static void ban(string $ip, int $minutes = 60, string $reason = 'Banned', string $source = FirewallRule::SOURCE_BAN, ?string $scope = null)
  * @method static int unban(string $ip, ?string $scope = null)
  * @method static void invalidateCache(?string $scope = null)
