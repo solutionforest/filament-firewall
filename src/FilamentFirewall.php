@@ -56,11 +56,12 @@ final class FilamentFirewall
         FirewallMode $mode = FirewallMode::Protect,
         ?string $scope = null,
         bool $applyRateLimit = true,
+        bool $resolveScope = true,
     ): FirewallDecision {
         return $this->evaluator->evaluate(
             request: $request,
             mode: $mode,
-            scope: $scope ?? $this->resolveScope($request),
+            scope: $scope ?? ($resolveScope ? $this->resolveScope($request) : null),
             applyRateLimit: $applyRateLimit,
         );
     }

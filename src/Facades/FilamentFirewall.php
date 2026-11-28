@@ -15,7 +15,7 @@ use SolutionForest\FilamentFirewall\Models\FirewallRule;
 /**
  * @method static void resolveScopeUsing(?Closure $resolver)
  * @method static ?string resolveScope(Request $request)
- * @method static FirewallDecision evaluate(Request $request, FirewallMode $mode = FirewallMode::Protect, ?string $scope = null, bool $applyRateLimit = true)
+ * @method static FirewallDecision evaluate(Request $request, FirewallMode $mode = FirewallMode::Protect, ?string $scope = null, bool $applyRateLimit = true, bool $resolveScope = true)
  * @method static bool withinAllowlist(string $ip, ?string $scope = null)
  * @method static bool withinBlocklist(string $ip, ?string $scope = null)
  * @method static bool wouldLockOutCurrentRequest(string $ip, ?int $prefixSize, ?string $scope = null, ?Request $request = null)

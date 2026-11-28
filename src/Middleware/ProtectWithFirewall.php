@@ -7,6 +7,7 @@ namespace SolutionForest\FilamentFirewall\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as LaravelResponse;
+use SolutionForest\FilamentFirewall\Data\FirewallDecision;
 use SolutionForest\FilamentFirewall\Enums\FirewallMode;
 use SolutionForest\FilamentFirewall\FilamentFirewall;
 use Symfony\Component\HttpFoundation\Response;
@@ -18,7 +19,7 @@ use Symfony\Component\HttpFoundation\Response;
 class ProtectWithFirewall
 {
     public function __construct(
-        private readonly FilamentFirewall $firewall,
+        protected readonly FilamentFirewall $firewall,
     ) {}
 
     /**
@@ -26,11 +27,7 @@ class ProtectWithFirewall
      */
     public function handle(Request $request, Closure $next, ?string $scope = null): Response
     {
-        $decision = $this->firewall->evaluate(
-            request: $request,
-            mode: $this->mode(),
-            scope: $scope,
-        );
+        $decision = $this->evaluateRequest($request, $scope);
 
         if (! $decision->allowed) {
             $message = match ($decision->statusCode) {
@@ -46,6 +43,15 @@ class ProtectWithFirewall
         }
 
         return $next($request);
+    }
+
+    protected function evaluateRequest(Request $request, ?string $scope): FirewallDecision
+    {
+        return $this->firewall->evaluate(
+            request: $request,
+            mode: $this->mode(),
+            scope: $scope,
+        );
     }
 
     protected function mode(): FirewallMode

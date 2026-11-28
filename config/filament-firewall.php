@@ -110,10 +110,19 @@ return [
     */
     'rate_limit' => [
         'enabled' => true,
+        // Per client IP (and scope). Many users behind one NAT/office IP share this budget.
         'max_attempts' => 120,
         'decay_seconds' => 60,
         // Count rate-limit violations toward auto-ban strikes.
         'count_toward_auto_ban' => false,
+        // Glob-style paths never counted (Livewire update/upload/asset endpoints poll frequently).
+        'except_paths' => [
+            'livewire/*',
+            'livewire-*/*',
+        ],
+        // Apply the rate limit to Filament panel requests via protectPanel(). Off by default because
+        // Livewire polling (tables, notifications) from several admins behind one NAT would trip it.
+        'apply_to_panels' => false,
     ],
 
     /*

@@ -74,7 +74,7 @@ final class FirewallEvaluator
             return $this->deny($request, $ip, FirewallEvent::REASON_PROBE, $probeStatus, $scope);
         }
 
-        if ($applyRateLimit && (bool) config('filament-firewall.rate_limit.enabled', true)) {
+        if ($applyRateLimit && (bool) config('filament-firewall.rate_limit.enabled', true) && ! $this->isRateLimitExempt($request)) {
             $maxAttempts = max(1, $this->configInt('filament-firewall.rate_limit.max_attempts', 120));
             $decaySeconds = max(1, $this->configInt('filament-firewall.rate_limit.decay_seconds', 60));
             $rateKey = $this->prefix().':rl:'.($scope ?? 'global').':'.sha1($ip);
@@ -112,7 +112,25 @@ final class FirewallEvaluator
 
     private function isBypassedPath(Request $request): bool
     {
-        $raw = config('filament-firewall.bypass.paths', []);
+        return $this->pathMatchesConfig($request, 'filament-firewall.bypass.paths');
+    }
+
+    /**
+     * Livewire update/asset endpoints (and other configured paths) are excluded from the public rate limit:
+     * a few admins polling behind a shared NAT IP would otherwise exhaust it within a minute.
+     */
+    private function isRateLimitExempt(Request $request): bool
+    {
+        // Defaults apply when an older published config lacks the key.
+        return $this->pathMatchesConfig($request, 'filament-firewall.rate_limit.except_paths', ['livewire/*', 'livewire-*/*']);
+    }
+
+    /**
+     * @param  list<string>  $default
+     */
+    private function pathMatchesConfig(Request $request, string $configKey, array $default = []): bool
+    {
+        $raw = config($configKey, $default);
 
         if (! is_array($raw) || $raw === []) {
             return false;

@@ -12,8 +12,8 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use SolutionForest\FilamentFirewall\Enums\FirewallMode;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallEventResource;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource;
-use SolutionForest\FilamentFirewall\Middleware\AllowlistFirewall;
-use SolutionForest\FilamentFirewall\Middleware\ProtectWithFirewall;
+use SolutionForest\FilamentFirewall\Middleware\AllowlistPanelFirewall;
+use SolutionForest\FilamentFirewall\Middleware\ProtectPanelWithFirewall;
 use SolutionForest\FilamentFirewall\Middleware\SecurityHeaders;
 
 /**
@@ -178,6 +178,16 @@ class FilamentFirewallPlugin implements Plugin
         return $this->authorizeManageUsing ?? $this->authorizeViewUsing;
     }
 
+    public function hasScopeResolver(): bool
+    {
+        return $this->scopeUsing instanceof Closure;
+    }
+
+    public function getPanelFirewallMode(): ?FirewallMode
+    {
+        return $this->panelFirewallMode;
+    }
+
     public function resolvePanelScope(): ?string
     {
         if (! $this->scopeUsing instanceof Closure) {
@@ -207,10 +217,11 @@ class FilamentFirewallPlugin implements Plugin
 
         $middleware = [];
 
+        // Panel-aware variants evaluate with this panel's scopeUsing() (falling back to the global resolver).
         if ($this->panelFirewallMode === FirewallMode::Allowlist) {
-            $middleware[] = AllowlistFirewall::class;
+            $middleware[] = AllowlistPanelFirewall::class;
         } elseif ($this->panelFirewallMode === FirewallMode::Protect) {
-            $middleware[] = ProtectWithFirewall::class;
+            $middleware[] = ProtectPanelWithFirewall::class;
         }
 
         if ($this->panelSecurityHeaders) {
