@@ -75,7 +75,7 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
         }
 
         $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {
-            if ((bool) config('filament-firewall.maintenance.cleanup.enabled', false)) {
+            if ((bool) config('filament-firewall.maintenance.cleanup.enabled', true)) {
                 $rawCron = config('filament-firewall.maintenance.cleanup.expression', '0 3 * * *');
                 $cron = is_string($rawCron) && trim($rawCron) !== '' ? trim($rawCron) : '0 3 * * *';
                 $schedule->command('filament-firewall:cleanup')

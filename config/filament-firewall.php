@@ -106,7 +106,15 @@ return [
         'window_minutes' => 10,
         'duration_minutes' => 60,
         // Persist auto-bans as expiring FirewallRule rows so admins can inspect & unban them in Filament.
+        // Persisted bans are enforced via cache keys (not the per-request compiled deny list) and
+        // re-hydrated from the DB after a cache flush.
         'persist_rule' => true,
+        // Maximum persisted temporary-ban rows (auto_ban / loginguard / ban). Expired rows are pruned first,
+        // then those closest to expiry. 0 = unlimited.
+        'max_persisted' => 10000,
+        // IPv6 bans, strikes and event dedupe apply to the whole network of this prefix (attackers typically
+        // control at least a /64). Set 128 to ban single IPv6 addresses.
+        'ipv6_prefix' => 64,
     ],
 
     /*
@@ -155,7 +163,11 @@ return [
     'events' => [
         'enabled' => true,
         // Throttle identical (ip, reason) DB inserts per window so attack floods never overwhelm SQL.
+        // IPv6 addresses are deduped per /64 (see auto_ban.ipv6_prefix).
         'dedupe_seconds' => 60,
+        // Hard ceiling on event rows inserted per minute across all IPs (0 = unlimited).
+        'max_per_minute' => 300,
+        // Pruned daily by the scheduled `filament-firewall:cleanup` (maintenance.cleanup).
         'retention_days' => 30,
     ],
 
@@ -194,8 +206,9 @@ return [
     ],
 
     'maintenance' => [
+        // Daily prune of expired rules and events older than events.retention_days (requires the Laravel scheduler).
         'cleanup' => [
-            'enabled' => false,
+            'enabled' => true,
             'expression' => '0 3 * * *',
         ],
     ],

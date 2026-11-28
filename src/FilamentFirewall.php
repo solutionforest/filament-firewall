@@ -124,7 +124,7 @@ final class FilamentFirewall
         string $ip,
         int $minutes = 60,
         string $reason = 'Banned',
-        string $source = FirewallRule::SOURCE_MANUAL,
+        string $source = FirewallRule::SOURCE_BAN,
         ?string $scope = null,
     ): void {
         $this->autoBan->ban($ip, $minutes, $reason, $source, $scope);

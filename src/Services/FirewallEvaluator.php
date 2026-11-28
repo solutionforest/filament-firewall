@@ -227,9 +227,24 @@ final class FirewallEvaluator
         $dedupeSeconds = max(0, $this->configInt('filament-firewall.events.dedupe_seconds', 60));
 
         if ($dedupeSeconds > 0) {
-            $dedupeKey = $this->prefix().':evt:'.($scope ?? 'global').':'.sha1($ip.'|'.$reason);
+            // Dedupe per ban subject (IPv6 per /64) so address rotation cannot flood the events table.
+            $subject = $this->autoBan->subject($ip);
+            $dedupeKey = $this->prefix().':evt:'.($scope ?? 'global').':'.sha1(($subject !== '' ? $subject : $ip).'|'.$reason);
 
             if (! $this->store()->add($dedupeKey, true, $dedupeSeconds)) {
+                return;
+            }
+        }
+
+        // Global ceiling on inserted events per minute (distributed floods from many IPs).
+        $maxPerMinute = $this->configInt('filament-firewall.events.max_per_minute', 300);
+
+        if ($maxPerMinute > 0) {
+            $bucketKey = $this->prefix().':evt_rate:'.intdiv(time(), 60);
+            $this->store()->add($bucketKey, 0, 120);
+            $inserted = $this->store()->increment($bucketKey);
+
+            if (is_int($inserted) && $inserted > $maxPerMinute) {
                 return;
             }
         }

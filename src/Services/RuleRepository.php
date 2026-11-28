@@ -18,6 +18,10 @@ final class RuleRepository
 {
     private const string VERSION_KEY = 'rules_version';
 
+    public function __construct(
+        private readonly AutoBanService $autoBan,
+    ) {}
+
     /**
      * Return compiled active allow & deny CIDR lists for global (`scope = null`) plus optional `$scope`.
      *
@@ -77,15 +81,27 @@ final class RuleRepository
                     }
                 });
 
-            $rows = $query->get(['ip', 'prefix_size', 'action', 'expires_at']);
+            $rows = $query->get(['scope', 'ip', 'prefix_size', 'action', 'source', 'expires_at']);
         } catch (QueryException) {
             // Fail-open before migrations have run.
             return [];
         }
 
+        // Temporary bans are enforced via per-IP cache keys (O(1)), never via the compiled list. If the cache was
+        // flushed or evicted (marker missing), re-hydrate those keys from the DB rows, which remain the source of truth.
+        $hydratedKey = $this->prefix().':bans_hydrated:'.($scope ?? 'global');
+        $hydrate = ! $this->store()->has($hydratedKey);
         $entries = [];
 
         foreach ($rows as $row) {
+            if ($row->isCacheBan()) {
+                if ($hydrate) {
+                    $this->autoBan->hydrate($row->ip, $row->prefix_size, $row->scope, $row->expires_at?->getTimestamp());
+                }
+
+                continue;
+            }
+
             try {
                 $cidr = $row->cidr();
             } catch (\InvalidArgumentException) {
@@ -101,6 +117,10 @@ final class RuleRepository
                 'action' => $row->action->value,
                 'expires_at' => $row->expires_at?->getTimestamp(),
             ];
+        }
+
+        if ($hydrate) {
+            $this->store()->forever($hydratedKey, true);
         }
 
         return $entries;

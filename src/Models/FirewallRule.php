@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 use SolutionForest\FilamentFirewall\Enums\RuleAction;
+use SolutionForest\FilamentFirewall\Services\AutoBanService;
 use SolutionForest\FilamentFirewall\Services\RuleRepository;
 use SolutionForest\FilamentFirewall\Support\IpAddress;
 
@@ -36,6 +37,12 @@ final class FirewallRule extends Model
 
     public const string SOURCE_LOGINGUARD = 'loginguard';
 
+    /** Temporary bans issued programmatically via FilamentFirewall::ban() / the API. */
+    public const string SOURCE_BAN = 'ban';
+
+    /** Rules imported from the v4.x `firewall_ips` table by the upgrade migration. */
+    public const string SOURCE_V4_IMPORT = 'v4_import';
+
     protected $table = 'filament_firewall_rules';
 
     /** @var array<string, mixed> */
@@ -62,13 +69,57 @@ final class FirewallRule extends Model
             $rule->ip = IpAddress::normalize($rule->ip);
         });
 
-        $invalidate = static function (self $rule): void {
-            app(RuleRepository::class)->invalidate($rule->scope);
-        };
+        // Temporary bans are enforced via per-IP cache keys, not the compiled rule list: keep their keys in sync
+        // and skip the (costly under attack) compiled-list invalidation when only ban rows change.
+        self::saved(static function (self $rule): void {
+            $autoBan = app(AutoBanService::class);
+            $isBan = $rule->isCacheBan();
+            $wasBan = $rule->getOriginal() === []
+                ? $isBan
+                : $autoBan->isCacheBan(
+                    $rule->getOriginal('source'),
+                    $rule->getOriginal('action'),
+                    $rule->getOriginal('ip'),
+                    is_numeric($rule->getOriginal('prefix_size')) ? (int) $rule->getOriginal('prefix_size') : null,
+                );
 
-        self::saved($invalidate);
-        self::deleted($invalidate);
-        self::restored($invalidate);
+            if ($isBan || $wasBan) {
+                $autoBan->syncRule($rule);
+            }
+
+            if (! $isBan || ! $wasBan) {
+                app(RuleRepository::class)->invalidate($rule->scope);
+            }
+        });
+
+        self::deleted(static function (self $rule): void {
+            if ($rule->isCacheBan()) {
+                app(AutoBanService::class)->syncRule($rule, deleted: true);
+
+                return;
+            }
+
+            app(RuleRepository::class)->invalidate($rule->scope);
+        });
+
+        self::restored(static function (self $rule): void {
+            if (! $rule->isCacheBan()) {
+                app(RuleRepository::class)->invalidate($rule->scope);
+            }
+        });
+    }
+
+    /**
+     * @return list<string> Sources of temporary bans (enforced via cache keys and removable by unban()).
+     */
+    public static function banSources(): array
+    {
+        return [self::SOURCE_AUTO_BAN, self::SOURCE_LOGINGUARD, self::SOURCE_BAN];
+    }
+
+    public function isCacheBan(): bool
+    {
+        return app(AutoBanService::class)->isCacheBan($this->source, $this->action, $this->ip, $this->prefix_size);
     }
 
     /**
