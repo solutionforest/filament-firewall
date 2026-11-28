@@ -52,7 +52,8 @@ final class AutoBanService
 
         $subject = $this->subject($ip);
 
-        if ($subject === '') {
+        // A trusted proxy or load balancer is never the attacker: banning it would block every visitor.
+        if ($subject === '' || IpAddress::isTrustedProxy($ip)) {
             return false;
         }
 

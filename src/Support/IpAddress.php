@@ -7,6 +7,7 @@ namespace SolutionForest\FilamentFirewall\Support;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\IpUtils;
+use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
 
 /**
  * IPv4 & IPv6 canonicalization, CIDR formatting, matching, and proxy-aware IP extraction.
@@ -103,7 +104,7 @@ final class IpAddress
     {
         $request ??= request();
 
-        $ip = (string) $request->ip();
+        $ip = self::startingAddress($request);
         $rawTrusted = config('filament-firewall.trusted_proxies', []);
         /** @var list<string> $trusted */
         $trusted = [];
@@ -154,6 +155,55 @@ final class IpAddress
         }
 
         return self::normalize($firstTrusted ?? $ip);
+    }
+
+    /**
+     * True when the app trusts every proxy: Laravel's `TrustProxies::at('*')` (enabled automatically on
+     * Laravel Cloud) registers `0.0.0.0/0` and `::/0`. Then `$request->ip()` is the LEFT-most
+     * X-Forwarded-For entry, which the client controls.
+     */
+    public static function appTrustsEveryProxy(): bool
+    {
+        $trusted = SymfonyRequest::getTrustedProxies();
+
+        return in_array('0.0.0.0/0', $trusted, true) || in_array('::/0', $trusted, true);
+    }
+
+    /**
+     * The address to start the walk from. Normally Laravel's `$request->ip()`, so correctly configured
+     * TrustProxies setups keep working. When the app trusts every proxy, that value is spoofable, so
+     * start from the TCP peer (`REMOTE_ADDR`) and rely on `filament-firewall.trusted_proxies` instead.
+     */
+    private static function startingAddress(Request $request): string
+    {
+        if (self::appTrustsEveryProxy()) {
+            $remote = $request->server->get('REMOTE_ADDR');
+
+            if (is_string($remote) && trim($remote) !== '') {
+                return trim($remote);
+            }
+        }
+
+        return (string) $request->ip();
+    }
+
+    /**
+     * Whether the IP is one of the configured trusted proxies (never a visitor, so never auto-banned).
+     */
+    public static function isTrustedProxy(string $ip): bool
+    {
+        $rawTrusted = config('filament-firewall.trusted_proxies', []);
+        $trusted = [];
+
+        if (is_array($rawTrusted)) {
+            foreach ($rawTrusted as $entry) {
+                if (is_string($entry) && trim($entry) !== '') {
+                    $trusted[] = trim($entry);
+                }
+            }
+        }
+
+        return $trusted !== [] && $ip !== '' && self::matches($ip, $trusted);
     }
 
     /**
