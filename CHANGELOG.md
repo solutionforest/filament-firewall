@@ -2,6 +2,17 @@
 
 All notable changes to `filament-firewall` will be documented in this file.
 
+## 5.0.1 - 2026-11-28
+
+### Security
+
+- **Client IP spoofing when the app trusts every proxy** (Laravel `TrustProxies::at('*')`, automatic on Laravel
+  Cloud): `$request->ip()` is then the client-controlled left-most `X-Forwarded-For` entry, so deny rules, bans
+  and rate limits could be bypassed, and victims framed into bans. The firewall now starts from `REMOTE_ADDR`
+  in that case and walks the header past `filament-firewall.trusted_proxies` only.
+- Trusted proxies / load balancers are never auto-banned (a banned load balancer blocked every visitor).
+- Warns (at most hourly) when every proxy is trusted but `filament-firewall.trusted_proxies` is empty.
+
 ## 5.0.0 - 2026-11-28
 
 Standalone rewrite for Filament 5 (no `akaunting/laravel-firewall`). See the README "Upgrading from v4.x" guide.
@@ -98,6 +109,7 @@ composer require solution-forest/filament-firewall:^3.0.1
 
 
 
+
 ```
 ## Release 3.0.0 - 2025-08-01
 
@@ -107,6 +119,7 @@ composer require solution-forest/filament-firewall:^3.0.1
 
 ```bash
 composer require solution-forest/tab-layout-plugin:^3.0.0
+
 
 
 
