@@ -102,11 +102,26 @@ final class FirewallEvaluator
 
     public function isBypassedIp(string $ip): bool
     {
-        $raw = config('filament-firewall.bypass.ips', ['127.0.0.1', '::1']);
         /** @var list<string> $ips */
         $ips = [];
 
-        if (is_array($raw)) {
+        // v4.x legacy keys are honoured so upgrades keep their skip lists:
+        // `filament-firewall.skip_whitelist_range` and akaunting's `firewall.whitelist`.
+        $sources = [
+            config('filament-firewall.bypass.ips', ['127.0.0.1', '::1']),
+            config('filament-firewall.skip_whitelist_range', []),
+            config('firewall.whitelist', []),
+        ];
+
+        foreach ($sources as $raw) {
+            if (is_string($raw)) {
+                $raw = explode(',', $raw);
+            }
+
+            if (! is_array($raw)) {
+                continue;
+            }
+
             foreach ($raw as $entry) {
                 if (is_string($entry) && trim($entry) !== '') {
                     $ips[] = trim($entry);

@@ -34,6 +34,8 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
             ->hasMigrations([
                 'create_filament_firewall_rules_table',
                 'create_filament_firewall_events_table',
+                // Must stay last: imports v4.x `firewall_ips` rows into the v5 rules table (idempotent, no-op on fresh installs).
+                'import_v4_firewall_ips_into_filament_firewall_rules',
             ])
             ->runsMigrations()
             ->hasCommands([
