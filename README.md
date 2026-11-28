@@ -144,7 +144,53 @@ Laravel's `$request->ip()`.
 ```bash
 php artisan filament-firewall:unban 203.0.113.10 [--scope=site:1]
 php artisan filament-firewall:cleanup [--days=30]
+php artisan filament-firewall:ai-review [--scope=site:1] [--limit=20]   # optional AI review
+php artisan filament-firewall:ai-test
 ```
+
+## Optional AI review
+
+The firewall can ask an AI model to triage blocked traffic. It is **off** until you enable it and configure a
+connection. When it is on, a scheduled job (every 15 minutes by default) does the following:
+
+1. Groups recent blocked requests per IP (IPv6 per `/64`) and skips bypassed, trusted-proxy and allowlisted IPs.
+2. Sends the model a summary for each IP: block reasons, counts, the most requested paths (without query
+   strings) and user agents.
+3. Stores the model's verdict (`malicious` / `benign` / `unsure`), confidence (0–100), a one-sentence summary
+   and its evidence in `filament_firewall_ai_reviews` for admins to review.
+4. By default, **temporarily** bans an IP when the model rates it `malicious` with at least 90% confidence. These
+   bans have the rule source `ai` and are capped per day. The AI never allowlists or unbans anyone.
+
+It never runs on the request path. If the model times out, returns an error or hits the budget, the run is
+skipped and traffic is not affected.
+
+```dotenv
+FILAMENT_FIREWALL_AI_ENABLED=true
+FILAMENT_FIREWALL_AI_BASE_URL=https://api.openai.com/v1   # any OpenAI-compatible endpoint
+FILAMENT_FIREWALL_AI_API_KEY=sk-...
+FILAMENT_FIREWALL_AI_MODEL=gpt-4.1-mini
+```
+
+```bash
+php artisan filament-firewall:ai-test      # check the connection (sends no traffic data)
+php artisan filament-firewall:ai-review    # run a review now [--scope=site:1] [--global] [--limit=20]
+```
+
+- **Connections.** `openai` works with any OpenAI-compatible Chat Completions endpoint: OpenAI, OpenRouter,
+  LiteLLM, Cloudflare AI Gateway, an in-house gateway, or a local Ollama / LM Studio / vLLM server. `xai`
+  uses the xAI API (`FILAMENT_FIREWALL_AI_CONNECTION=xai`, `FILAMENT_FIREWALL_AI_XAI_API_KEY`). If an endpoint
+  does not support structured outputs, set `response_format` to `json_object` or `none`. Answers are validated
+  strictly either way.
+- **Privacy.** By default the model receives a keyed hash of each IP (HMAC with `APP_KEY`), not the address
+  itself (`ai.privacy.hash_ip`). Admins still see the real IP. Request paths and, unless you turn off
+  `ai.privacy.send_user_agent`, user agents are sent to the provider you configure.
+- **Cost.** IPs are sent in batches (`ai.review.batch_size`), an IP is not reviewed again within
+  `ai.review.reuse_verdict_hours`, and `ai.budget.max_calls_per_day` caps model calls per day.
+- **Prompt injection.** Paths and user agents are controlled by attackers. They are passed to the model as
+  quoted data, and its answer is validated against a schema. The worst case is a temporary, capped ban, and
+  allowlisted, bypassed and trusted-proxy IPs are never banned.
+- **Custom backends.** Register a driver with `app(AiManager::class)->extend('name', fn (array $config): AiDriver => ...)`
+  and reference it from a connection's `driver` key. Use this to bridge `laravel/ai`, Prism or anything else.
 
 ## Upgrading from v4.x
 

@@ -7,6 +7,10 @@ namespace SolutionForest\FilamentFirewall;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Routing\Router;
+use SolutionForest\FilamentFirewall\Ai\AiManager;
+use SolutionForest\FilamentFirewall\Ai\AiResponseParser;
+use SolutionForest\FilamentFirewall\Commands\AiReviewCommand;
+use SolutionForest\FilamentFirewall\Commands\AiTestCommand;
 use SolutionForest\FilamentFirewall\Commands\CleanupFirewallCommand;
 use SolutionForest\FilamentFirewall\Commands\UnbanIpCommand;
 use SolutionForest\FilamentFirewall\Listeners\HandleLoginLockedOut;
@@ -14,6 +18,7 @@ use SolutionForest\FilamentFirewall\Middleware\AllowlistFirewall;
 use SolutionForest\FilamentFirewall\Middleware\ProtectWithFirewall;
 use SolutionForest\FilamentFirewall\Middleware\SecurityHeaders;
 use SolutionForest\FilamentFirewall\Middleware\WhitelistRangeMiddleware;
+use SolutionForest\FilamentFirewall\Services\AiReviewService;
 use SolutionForest\FilamentFirewall\Services\AutoBanService;
 use SolutionForest\FilamentFirewall\Services\FirewallEvaluator;
 use SolutionForest\FilamentFirewall\Services\ProbeDetector;
@@ -34,6 +39,7 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
             ->hasMigrations([
                 'create_filament_firewall_rules_table',
                 'create_filament_firewall_events_table',
+                'create_filament_firewall_ai_reviews_table',
                 // Must stay last: imports v4.x `firewall_ips` rows into the v5 rules table (idempotent, no-op on fresh installs).
                 'import_v4_firewall_ips_into_filament_firewall_rules',
             ])
@@ -41,6 +47,8 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
             ->hasCommands([
                 CleanupFirewallCommand::class,
                 UnbanIpCommand::class,
+                AiReviewCommand::class,
+                AiTestCommand::class,
             ])
             ->hasInstallCommand(static function (InstallCommand $command): void {
                 $command
@@ -59,6 +67,9 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
         $this->app->singleton(AutoBanService::class);
         $this->app->singleton(FirewallEvaluator::class);
         $this->app->singleton(FilamentFirewall::class);
+        $this->app->singleton(AiManager::class);
+        $this->app->singleton(AiResponseParser::class);
+        $this->app->singleton(AiReviewService::class);
     }
 
     public function packageBooted(): void
@@ -83,6 +94,16 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
                 $schedule->command('filament-firewall:cleanup')
                     ->cron($cron)
                     ->withoutOverlapping();
+            }
+
+            // Optional AI review: scheduled only when explicitly enabled.
+            $rawAiCron = config('filament-firewall.ai.review.schedule', '*/15 * * * *');
+
+            if ((bool) config('filament-firewall.ai.enabled', false) && is_string($rawAiCron) && trim($rawAiCron) !== '') {
+                $schedule->command('filament-firewall:ai-review')
+                    ->cron(trim($rawAiCron))
+                    ->withoutOverlapping()
+                    ->runInBackground();
             }
         });
     }

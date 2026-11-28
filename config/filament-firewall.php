@@ -205,6 +205,86 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Optional AI review (off until a connection is configured)
+    |--------------------------------------------------------------------------
+    | A scheduled job groups recent blocked requests per IP (IPv6 per /64), asks an AI model for a verdict,
+    | confidence and short evidence, and stores the result for admin review. It never runs on the request
+    | path: AI errors, timeouts or budget limits never affect traffic. The AI can only ban (temporarily);
+    | allowing or unbanning stays a human decision.
+    */
+    'ai' => [
+        'enabled' => (bool) env('FILAMENT_FIREWALL_AI_ENABLED', false),
+
+        // Name of an entry in `connections`.
+        'connection' => env('FILAMENT_FIREWALL_AI_CONNECTION', 'openai'),
+
+        'connections' => [
+            // Any OpenAI-compatible Chat Completions endpoint: OpenAI, OpenRouter, LiteLLM, Cloudflare AI Gateway,
+            // an in-house gateway, or a local Ollama / LM Studio / vLLM server (`http://127.0.0.1:11434/v1`).
+            'openai' => [
+                'driver' => 'openai_compatible',
+                'base_url' => env('FILAMENT_FIREWALL_AI_BASE_URL', 'https://api.openai.com/v1'),
+                'api_key' => env('FILAMENT_FIREWALL_AI_API_KEY'),
+                'model' => env('FILAMENT_FIREWALL_AI_MODEL', 'gpt-4.1-mini'),
+                // json_schema (structured outputs) | json_object | none. Use json_object or none for gateways and
+                // local servers that do not support structured outputs; the response is still strictly validated.
+                'response_format' => env('FILAMENT_FIREWALL_AI_RESPONSE_FORMAT', 'json_schema'),
+                'timeout' => 60,
+                // Extra request headers, e.g. gateway auth or OpenRouter attribution.
+                'headers' => [],
+            ],
+
+            // xAI (Grok) API through its OpenAI-compatible endpoint.
+            'xai' => [
+                'driver' => 'openai_compatible',
+                'base_url' => env('FILAMENT_FIREWALL_AI_XAI_BASE_URL', 'https://api.x.ai/v1'),
+                'api_key' => env('FILAMENT_FIREWALL_AI_XAI_API_KEY'),
+                'model' => env('FILAMENT_FIREWALL_AI_XAI_MODEL', 'grok-4-fast'),
+                'response_format' => 'json_schema',
+                'timeout' => 60,
+                'headers' => [],
+            ],
+        ],
+
+        'review' => [
+            // Cron expression for the scheduled `filament-firewall:ai-review` run (null disables scheduling).
+            'schedule' => '*/15 * * * *',
+            // Only blocked requests from this window are analysed.
+            'lookback_minutes' => 60,
+            // Subjects (IP or IPv6 /64) need at least this many logged blocked requests in the window.
+            'min_events' => 3,
+            // Subjects sent to the model per call, and the hard ceiling per run.
+            'batch_size' => 20,
+            'max_subjects_per_run' => 100,
+            // A subject that already has a review newer than this is not sent again.
+            'reuse_verdict_hours' => 24,
+            // Reviews older than this are pruned by `filament-firewall:cleanup`.
+            'retention_days' => 90,
+        ],
+
+        'auto_ban' => [
+            // Temporarily ban subjects the model rates `malicious` with at least `min_confidence`.
+            'enabled' => (bool) env('FILAMENT_FIREWALL_AI_AUTO_BAN', true),
+            'min_confidence' => 90,
+            'duration_minutes' => 1440,
+            // Safety cap on AI-issued bans per day (0 = unlimited).
+            'max_per_day' => 200,
+        ],
+
+        // Hard ceiling on model calls per day across all runs (0 = unlimited).
+        'budget' => [
+            'max_calls_per_day' => 200,
+        ],
+
+        'privacy' => [
+            // Send a keyed hash (HMAC with APP_KEY) instead of the IP address. Admins still see the real IP.
+            'hash_ip' => (bool) env('FILAMENT_FIREWALL_AI_HASH_IP', true),
+            'send_user_agent' => true,
+        ],
+    ],
+
     'maintenance' => [
         // Daily prune of expired rules and events older than events.retention_days (requires the Laravel scheduler).
         'cleanup' => [
