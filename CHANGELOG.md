@@ -2,7 +2,7 @@
 
 All notable changes to `filament-firewall` will be documented in this file.
 
-## 5.0.0 - Unreleased
+## 5.0.0 - 2026-11-28
 
 Standalone rewrite for Filament 5 (no `akaunting/laravel-firewall`). See the README "Upgrading from v4.x" guide.
 
