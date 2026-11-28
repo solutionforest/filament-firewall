@@ -44,6 +44,7 @@ final class FirewallEvaluator
         }
 
         $ip = IpAddress::fromRequest($request);
+        $this->warnIfEveryProxyTrustedWithoutFirewallProxies($request);
 
         if ($ip === '') {
             return FirewallDecision::allow('bypass_ip');
@@ -171,6 +172,32 @@ final class FirewallEvaluator
             $ip,
             mb_substr($forwarded, 0, 200),
         ));
+    }
+
+    /**
+     * With Laravel TrustProxies('*') (automatic on Laravel Cloud) the firewall starts from REMOTE_ADDR,
+     * so without its own trusted_proxies every visitor resolves to the load balancer.
+     */
+    private function warnIfEveryProxyTrustedWithoutFirewallProxies(Request $request): void
+    {
+        if (! IpAddress::appTrustsEveryProxy() || ! $request->headers->has('X-Forwarded-For')) {
+            return;
+        }
+
+        $rawTrusted = config('filament-firewall.trusted_proxies', []);
+
+        if (is_array($rawTrusted) && array_filter($rawTrusted, is_string(...)) !== []) {
+            return;
+        }
+
+        if (! $this->store()->add($this->prefix().':warn:trust_all_without_proxies', true, 3600)) {
+            return;
+        }
+
+        Log::warning('[filament-firewall] The app trusts every proxy (TrustProxies "*"), so the firewall ignores the '
+            .'spoofable left-most X-Forwarded-For entry and uses REMOTE_ADDR. filament-firewall.trusted_proxies is empty, '
+            .'so every visitor resolves to your load balancer. Add your load balancer / CDN ranges to '
+            .'filament-firewall.trusted_proxies.');
     }
 
     private function isBypassedPath(Request $request): bool

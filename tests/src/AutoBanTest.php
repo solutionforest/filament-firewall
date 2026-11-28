@@ -130,3 +130,15 @@ it('unbans an IPv6 /64 ban by any address inside it', function (): void {
         ->and(FilamentFirewall::unban('2001:db8:5:6::abcd'))->toBe(1)
         ->and(FilamentFirewall::withinBlocklist('2001:db8:5:6::1'))->toBeFalse();
 });
+
+it('never auto-bans a trusted proxy or load balancer, which would block every visitor', function (): void {
+    config()->set('filament-firewall.trusted_proxies', ['10.0.0.0/8']);
+
+    // Requests arrive from the load balancer without a forwarded client IP.
+    foreach (['/wp-login.php', '/.env', '/.git/config', '/xmlrpc.php'] as $probe) {
+        $this->get($probe, ['REMOTE_ADDR' => '10.0.0.7'])->assertNotFound();
+    }
+
+    $this->get('/about', ['REMOTE_ADDR' => '10.0.0.7'])->assertOk();
+    expect(FirewallRule::query()->where('source', FirewallRule::SOURCE_AUTO_BAN)->count())->toBe(0);
+});

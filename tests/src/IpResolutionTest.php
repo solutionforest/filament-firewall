@@ -56,3 +56,31 @@ it('matches Laravel request ip() for mixed chains with trusted hops, ports, and 
     '[2001:db8::5], 10.0.0.3',
     '::ffff:203.0.113.5',
 ]);
+
+it('ignores the spoofable left-most X-Forwarded-For entry when the app trusts every proxy (Laravel Cloud / TrustProxies "*")', function (): void {
+    // Laravel 13 TrustProxies::at('*') registers 0.0.0.0/0 and ::/0.
+    SymfonyRequest::setTrustedProxies(['0.0.0.0/0', '::/0'], SymfonyRequest::HEADER_X_FORWARDED_FOR);
+    // Cloudflare edge + the platform load balancer are the firewall's trusted proxies.
+    config()->set('filament-firewall.trusted_proxies', ['10.0.0.0/8', '172.64.0.0/13']);
+
+    $request = Request::create('/x', 'GET', server: [
+        'REMOTE_ADDR' => '10.1.2.3',
+        // Client-forged prefix, real client, then the Cloudflare edge.
+        'HTTP_X_FORWARDED_FOR' => '127.0.0.1, 198.51.100.9, 203.0.113.77, 172.68.1.1',
+    ]);
+
+    expect($request->ip())->toBe('127.0.0.1') // what Laravel says: attacker-controlled
+        ->and(IpAddress::fromRequest($request))->toBe('203.0.113.77');
+});
+
+it('resolves to REMOTE_ADDR, not the forged header, when the app trusts every proxy and no firewall proxies are set', function (): void {
+    SymfonyRequest::setTrustedProxies(['0.0.0.0/0', '::/0'], SymfonyRequest::HEADER_X_FORWARDED_FOR);
+    config()->set('filament-firewall.trusted_proxies', []);
+
+    $request = Request::create('/x', 'GET', server: [
+        'REMOTE_ADDR' => '198.51.100.20',
+        'HTTP_X_FORWARDED_FOR' => '127.0.0.1',
+    ]);
+
+    expect(IpAddress::fromRequest($request))->toBe('198.51.100.20');
+});

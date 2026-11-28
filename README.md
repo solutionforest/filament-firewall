@@ -88,6 +88,20 @@ FilamentFirewallPlugin::make()
 `X-Forwarded-For` entries with ports (`203.0.113.7:5555`, `[2001:db8::1]:443`) are normalized exactly like
 Laravel's `$request->ip()`.
 
+> [!IMPORTANT]
+> **Laravel Cloud, or `TrustProxies::at('*')`.** When the app trusts *every* proxy (Laravel's `'*'`, which
+> Laravel Cloud turns on automatically), `$request->ip()` is the **left-most** `X-Forwarded-For` entry, which
+> the client controls. The firewall then ignores `$request->ip()`. It starts from the TCP peer (`REMOTE_ADDR`)
+> and walks `X-Forwarded-For` right to left past **`filament-firewall.trusted_proxies`** only. Set that list to
+> your load balancer and CDN ranges, for example private ranges plus Cloudflare's published ranges:
+>
+> ```php
+> 'trusted_proxies' => ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7', /* Cloudflare ranges… */],
+> ```
+>
+> If it is empty, every visitor resolves to your load balancer. The firewall logs a warning (at most once an
+> hour) when this happens. A trusted proxy is never auto-banned.
+
 ### Auto-ban, rate limiting & retention defaults
 
 - Auto-ban: 5 probe strikes in 10 minutes → 60-minute ban. IPv6 is banned per `/64` (`auto_ban.ipv6_prefix`).
