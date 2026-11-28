@@ -1,130 +1,192 @@
-> [!IMPORTANT]
-> Please note that we will only be updating to version 4.x, excluding any bug fixes.
-
-## About Solution Forest
-
-[Solution Forest](https://solutionforest.com) Web development agency based in Hong Kong. We help customers to solve their problems. We Love Open Sources.
-
-We have built a collection of best-in-class products:
-
-- [InspireCMS](https://inspirecms.net): A full-featured Laravel CMS with everything you need out of the box. Build smarter, ship faster with our complete content management solution.
-- [Filaletter](https://filaletter.solutionforest.net): Filaletter - Filament Newsletter Plugin
-- [Website CMS Management](https://filamentphp.com/plugins/solution-forest-cms-website): A hands-on Filament CMS plugin for those who prefer more manual control over their website content management.
-
 # Filament Firewall
 
-[![Latest Version on Packagist](https://img.shields.io/packagist/v/solution-forest/filament-firewall.svg?style=flat-square)](https://packagist.org/packages/solution-forest/filament-firewall)
-[![Total Downloads](https://img.shields.io/packagist/dt/solution-forest/filament-firewall.svg?style=flat-square)](https://packagist.org/packages/solution-forest/filament-firewall)
+[![PHP 8.3 | 8.4](https://img.shields.io/badge/PHP-8.3%20%7C%208.4-777bb4)](https://php.net)
+[![Laravel 12 | 13](https://img.shields.io/badge/Laravel-12%20%7C%2013-ff2d20)](https://laravel.com)
+[![Filament 5](https://img.shields.io/badge/Filament-5-f59e0b)](https://filamentphp.com)
+[![PHPStan Level 10](https://img.shields.io/badge/PHPStan-level%2010-2a5ea7)](https://phpstan.org)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-This package provides a whitelist and blacklist feature to restrict access to your Laravel application and Filament admin panel. For additional functionality, please refer to the [Laravel Firewall package](https://github.com/akaunting/laravel-firewall).
+**Standalone, cache-first, Octane-safe, multi-panel & multi-tenant firewall for Laravel 12/13 and Filament 5.**
 
-![filament-firewall-package-1](https://github.com/solutionforest/filament-firewall/assets/68525320/153b1478-003f-4ef9-bebc-8ed249647e9f)
-![filament-firewall-package-2](https://github.com/solutionforest/filament-firewall/assets/68525320/1cde3993-77e1-4e64-8e4c-9727f1a40801)
+Rebuilt from the ground up in **v5.0** with zero third-party firewall dependencies:
 
-## Supported Filament versions
+- **Cache-first & Octane-safe:** Compiled IPv4/IPv6 CIDR rules and auto-ban counters live in Laravel Cache (0 SQL queries on hot/attack paths; immediate cache invalidation when rules change; zero `Set-Cookie` / session touches so CDN edge caching stays intact).
+- **Dual modes:**
+  - **Protect mode (`filament-firewall.protect`):** Default for public sites & apps — allows visitors while blocking deny rules, fail2ban auto-bans, scanner probes (`wp-login.php`, `.env`, `.git`, path traversal, etc.), and excessive origin traffic.
+  - **Allowlist mode (`filament-firewall.allowlist` / `WhitelistRangeMiddleware`):** Deny-by-default for locking down `/admin` panels to office/VPN IPs.
+- **IPv4 & IPv6 CIDR rules:** `/0`–`/32` (IPv4) and `/0`–`/128` (IPv6), temporary bans (`expires_at`), notes, and a **self-lockout guard** preventing admins from banning their own IP.
+- **Security headers (`filament-firewall.headers`):** `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `HSTS` (HTTPS only), and `X-Frame-Options` (skipped when `Content-Security-Policy` already defines `frame-ancestors`).
+- **Multi-panel & multi-tenant native:** Independent per-panel resource toggles, per-panel Gate/closure authorization (`authorizeViewUsing` / `authorizeManageUsing`), custom auth guards, and optional tenant/site scoping (`scopeUsing` + `FilamentFirewall::resolveScopeUsing`).
+- **Pairs with [`solution-forest/filament-loginguard`](https://github.com/solutionforest/filament-loginguard):** Optionally auto-bans IPs at the firewall layer when `LoginLockedOut` fires.
 
-| Filament Version | Plugin Version |
-| ---------------- | -------------- |
-| v2               | 1.x.x          |
-| v3               | 2.x.x          |
-| v4               | 3.x.x          |
-| v5               | 4.x.x          |
-
-## Getting Started
-
-1. Install the package using the `composer require` command:
-
-   ```php
-   composer require solution-forest/filament-firewall
-   ```
-
-2. To publish the configuration files and migrations files for this plugin, as well as automatically run migration, enter the following command:
-
-   ```php
-   php artisan filament-firewall:install
-   ```
-
-3. This package comes with `WhitelistRangeMiddleware`. You need to register it in `$middleware`:
-
-   **For Laravel version 11.x and above:**
-
-   ```php
-   // in bootstrap/app.php
-   ->withMiddleware(function (Middleware $middleware) {
-        $middleware->append(\SolutionForest\FilamentFirewall\Middleware\WhitelistRangeMiddleware::class);
-   })
-   ```
-
-   **For Laravel versions below 11.x:**
-
-   ```php
-   // in app/Http/Kernel.php
-   protected $middleware = [
-        ...
-        \SolutionForest\FilamentFirewall\Middleware\WhitelistRangeMiddleware::class,
-   ];
-   ```
-
-4. You can change the setting in the `config/filament-firewall.php` file to skip the middleware `WhitelistRangeMiddleware` check.
-
-5. For additional configuration options, you can refer to the [Laravel Firewall configuration file](https://github.com/akaunting/laravel-firewall/blob/master/src/Config/firewall.php) to customize more firewall settings. Some key configuration options include:
-   - `config('firewall.enabled')` - Controls whether the firewall is enabled (default: `true`)
-   - `config('firewall.middleware')` - Middleware configuration settings
-
-6. Register the plugin in your Panel provider:
-
-   > **Important: Register the plugin in your Panel provider after version 2.x**
-
-   ```bash
-    use SolutionForest\FilamentFirewall\FilamentFirewallPlugin;
-
-    public function panel(Panel $panel): Panel
-    {
-        return $panel
-            ->plugin(FilamentFirewallPlugin::make());
-    }
-   ```
-
-## Usage
-
-- On the IP Firewall page, you have the ability to add IPs to either a whitelist or a blocklist. The `WhitelistRangeMiddleware` middleware will automatically handle whitelist IP access. If you need to block a range of IPs while allowing a specific IP, such as blocking _172.19.0.0/24_ except for _172.19.0.1_, you'll need to create a new **Deny** access record and specify the IP and prefix as _'172.19.0.0'_ and _'24'_. Additionally, you'll need to add an **Allow** access record for the specific IP _'172.19.0.1'_.
-
-![filament-firewall-package-2](https://github.com/solutionforest/filament-firewall/assets/68525320/1cde3993-77e1-4e64-8e4c-9727f1a40801)
-
-- Get whitelist / blacklist records
-
-  ```php
-  // whitelist
-  \SolutionForest\FilamentFirewall\Facade\FilamentFirewall::getWhiteList();
-
-  // blacklist
-  \SolutionForest\FilamentFirewall\Facade\FilamentFirewall::getBlackList();
-  ```
-
-- Determine whether an IP address is included in a whitelist or blacklist
-
-  ```php
-  // whitelist
-  \SolutionForest\FilamentFirewall\Facade\FilamentFirewall::withinWhiteList($ip);
-
-  // blacklist
-  \SolutionForest\FilamentFirewall\Facade\FilamentFirewall::withinBlackList($ip);
-  ```
-
-## Publishing translations
+## Installation
 
 ```bash
-php artisan vendor:publish --tag=filament-firewall-translations
+composer require solution-forest/filament-firewall:^5.0
+php artisan filament-firewall:install
 ```
 
-## Security Vulnerabilities
+Register the plugin on any Filament v5 panel:
 
-If you discover any security related issues, please email info+package@solutionforest.net instead of using the issue tracker.
+```php
+use SolutionForest\FilamentFirewall\Enums\FirewallMode;
+use SolutionForest\FilamentFirewall\FilamentFirewallPlugin;
 
-## License
+public function panel(Panel $panel): Panel
+{
+    return $panel
+        ->plugin(
+            FilamentFirewallPlugin::make()
+                ->protectPanel(FirewallMode::Protect, securityHeaders: true)
+                ->authorizeViewUsing(fn ($user): bool => (bool) $user->is_super_admin)
+                ->authorizeManageUsing(fn ($user): bool => (bool) $user->is_super_admin),
+        );
+}
+```
 
-Please see [License File](LICENSE.md) for more information.
+### Multi-tenant / multi-site scoping
 
-## Credits
+```php
+// Scope HTTP middleware evaluation (e.g. in AppServiceProvider::boot):
+FilamentFirewall::resolveScopeUsing(fn (Request $request): ?string => $site ? 'site:'.$site->id : null);
 
-- [Laravel Firewall](https://github.com/akaunting/laravel-firewall)
+// Scope the Filament Resources to the active tenant:
+FilamentFirewallPlugin::make()
+    ->scopeUsing(fn (): ?string => Filament::getTenant() ? 'site:'.Filament::getTenant()->getKey() : null);
+```
+
+`protectPanel()` evaluates panel requests with the panel's `scopeUsing()` when set, otherwise with the global
+`FilamentFirewall::resolveScopeUsing()` resolver. Panel middleware runs before Filament identifies the tenant, so a
+`scopeUsing()` callback used for request evaluation should not rely solely on `Filament::getTenant()` (read the
+tenant from the route, e.g. `request()->route('tenant')`, if needed).
+
+### Authorization (secure by default)
+
+| Capability | Nothing configured | Configured |
+| --- | --- | --- |
+| View rules & blocked requests | Any **authenticated** panel user | `authorizeViewUsing()` callback or `authorization.view` Gate ability |
+| Manage (create/edit/delete rules, Ban/Allow IP actions) | **Denied** (resources are read-only and show a notice) | `authorizeManageUsing()` callback, `authorization.manage` Gate ability, or (fallback) the configured view callback/ability |
+
+```php
+// Per panel:
+FilamentFirewallPlugin::make()
+    ->authorizeManageUsing(fn ($user): bool => $user->hasRole('security-admin'));
+
+// Or globally via Gate abilities in config/filament-firewall.php:
+'authorization' => ['view' => 'view-firewall', 'manage' => 'manage-firewall'],
+```
+
+### Behind a reverse proxy / CDN
+
+> [!WARNING]
+> `bypass.ips` defaults to `127.0.0.1` and `::1`. If a reverse proxy runs on the same host (nginx, Caddy,
+> Cloudflare Tunnel, a Docker ingress) and neither `filament-firewall.trusted_proxies` nor Laravel's
+> `TrustProxies` is configured, **every visitor appears as `127.0.0.1` and bypasses the firewall**.
+> Configure trusted proxies (or remove the loopback entries). The firewall logs a warning (at most once per
+> hour, cache-throttled) when a bypass IP sends `X-Forwarded-For` from an untrusted peer.
+
+`X-Forwarded-For` entries with ports (`203.0.113.7:5555`, `[2001:db8::1]:443`) are normalized exactly like
+Laravel's `$request->ip()`.
+
+### Auto-ban, rate limiting & retention defaults
+
+- Auto-ban: 5 probe strikes in 10 minutes → 60-minute ban. IPv6 is banned per `/64` (`auto_ban.ipv6_prefix`).
+  Temporary bans are enforced from cache keys (not the per-request rule list), persisted as expiring rules
+  (capped at `auto_ban.max_persisted` = 10,000 rows) and re-hydrated from the DB after a cache flush.
+- Rate limit: 120 requests / 60 s per IP on routes using `filament-firewall.protect`. Livewire endpoints
+  (`livewire/*`, `livewire-*/*`) and panel requests protected via `protectPanel()` are excluded by default
+  (`rate_limit.except_paths`, `rate_limit.apply_to_panels`) so admins polling behind one NAT IP are not throttled.
+- Probe detection inspects only the decoded **path** (`?q=../docs` is not a strike).
+- Blocked-request events are deduped per IP (per `/64` for IPv6) and reason, capped at `events.max_per_minute`,
+  and pruned after 30 days by the scheduled `filament-firewall:cleanup` (enabled by default; requires the
+  Laravel scheduler).
+
+### Middleware aliases
+
+- `filament-firewall.protect` (`ProtectWithFirewall`) — Protect mode (public & app routes)
+- `filament-firewall.allowlist` (`AllowlistFirewall` / `WhitelistRangeMiddleware`) — Allowlist mode (admin/VPN routes)
+- `filament-firewall.headers` (`SecurityHeaders`) — HTTP security headers
+
+### Artisan commands
+
+```bash
+php artisan filament-firewall:unban 203.0.113.10 [--scope=site:1]
+php artisan filament-firewall:cleanup [--days=30]
+```
+
+## Upgrading from v4.x
+
+v5.0 is a standalone rewrite: `akaunting/laravel-firewall` is no longer used. Follow these steps in order.
+
+1. **Update the Composer constraint**
+
+   ```bash
+   composer require solution-forest/filament-firewall:^5.0
+   ```
+
+   If nothing else in your app uses `akaunting/laravel-firewall`, you may remove it afterwards
+   (`composer remove akaunting/laravel-firewall`), together with its `config/firewall.php`.
+
+2. **Publish and merge the new config**
+
+   ```bash
+   php artisan vendor:publish --tag=filament-firewall-config --force
+   ```
+
+   The v4 config (`models`, `resources`, `skip_whitelist_range`) is replaced. Move any IPs from
+   `skip_whitelist_range` into `bypass.ips`. Until you do, v5 still honours `filament-firewall.skip_whitelist_range`
+   and akaunting's `firewall.whitelist` as bypass IPs, so nobody is locked out mid-upgrade.
+
+3. **Run the migrations**
+
+   ```bash
+   php artisan migrate
+   ```
+
+   This creates `filament_firewall_rules` and `filament_firewall_events`, then the
+   `import_v4_firewall_ips_into_filament_firewall_rules` migration copies your v4 `firewall_ips` rows:
+
+   - `blocked = false` → **Allow** rule, `blocked = true` → **Deny** rule;
+   - `ip` and `prefix_size` are preserved; rows are imported as **global** rules (`scope = null`) with
+     source `v4_import`; soft-deleted and invalid rows are skipped;
+   - it is idempotent (safe to re-run) and **never modifies or drops `firewall_ips`**; drop it yourself once
+     you have verified the import. Rolling the migration back removes only `v4_import` rules.
+
+   If you publish migrations instead of letting the package run them, re-publish with
+   `php artisan vendor:publish --tag=filament-firewall-migrations` so the import migration is included.
+
+4. **Update code that used renamed APIs**
+
+   | v4.x | v5.0 |
+   | --- | --- |
+   | `FilamentFirewall::withinWhitelist($ip)` | `FilamentFirewall::withinAllowlist($ip, ?$scope)` |
+   | `FilamentFirewall::withinBlackList($ip)` | `FilamentFirewall::withinBlocklist($ip, ?$scope)` |
+   | `getWhiteList()` / `getBlackList()` / `getFirewallIpModel()` | Query `SolutionForest\FilamentFirewall\Models\FirewallRule` (`action` = `allow` / `deny`) |
+   | `Models\Ip`, `FirewallIpResource` | `Models\FirewallRule`, `FirewallRuleResource` (+ `FirewallEventResource`) |
+   | `WhitelistRangeMiddleware` | Still available (alias of `AllowlistFirewall`, `filament-firewall.allowlist`) |
+   | `config('firewall.enabled')` | `config('filament-firewall.enabled')` / `FILAMENT_FIREWALL_ENABLED` |
+
+5. **Configure authorization (behaviour change)**
+
+   In v4 every panel user could manage the firewall. In v5, viewing requires an authenticated panel user and
+   **managing is denied until you configure** `authorizeManageUsing()` (or `authorizeViewUsing()`) on the plugin
+   or the `authorization.manage` / `authorization.view` Gate abilities. See [Authorization](#authorization-secure-by-default).
+
+6. **Review the new defaults (behaviour changes)**
+
+   - **Localhost bypass:** `127.0.0.1` / `::1` are bypassed. Behind a same-host reverse proxy configure
+     `trusted_proxies` / TrustProxies first, otherwise everyone bypasses the firewall (see the warning above).
+   - **Rate limiting** is on (120 req/min per IP) for routes using `filament-firewall.protect`; Livewire and panel
+     requests are excluded by default.
+   - **Probe blocking & auto-ban** are on: scanner paths (`wp-login.php`, `.env`, `.git`, …) return 404 and 5
+     strikes in 10 minutes ban the IP (IPv6: its `/64`) for 60 minutes.
+   - **HSTS:** the `filament-firewall.headers` middleware (or `protectPanel(..., securityHeaders: true)`) sends
+     `Strict-Transport-Security: max-age=31536000; includeSubDomains` on HTTPS responses. Set
+     `headers.strict_transport_security` to `null` if any subdomain is not served over HTTPS.
+   - **Cleanup** of expired rules and events older than 30 days is scheduled daily by default.
+   - **Unban** (`filament-firewall:unban`, `FilamentFirewall::unban()`) only lifts temporary bans
+     (`auto_ban`, `loginguard`, `ban` sources) in the given scope; manual Deny rules are removed in the UI.
+
+7. **Allowlist panels:** if you register the plugin with `protectPanel(FirewallMode::Allowlist)`, make sure your
+   office/VPN Allow rules were imported before deploying. The admin UI refuses to delete or edit the Allow rule
+   that admits your own IP.

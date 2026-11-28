@@ -2,6 +2,33 @@
 
 All notable changes to `filament-firewall` will be documented in this file.
 
+## 5.0.0 - 2026-11-28
+
+Standalone rewrite for Filament 5 (no `akaunting/laravel-firewall`). See the README "Upgrading from v4.x" guide.
+
+### Breaking changes
+
+- Requires PHP 8.3+, Laravel 12/13, Filament 5. `akaunting/laravel-firewall` is no longer a dependency.
+- New `filament_firewall_rules` / `filament_firewall_events` tables replace `firewall_ips`. An idempotent migration
+  imports v4 rows (`blocked` → deny/allow, source `v4_import`) and leaves `firewall_ips` untouched.
+- New config file layout; the v4 `models` / `resources` keys are gone (`skip_whitelist_range` and `firewall.whitelist`
+  are still honoured as bypass IPs).
+- `withinWhitelist()` / `withinBlackList()` renamed to `withinAllowlist()` / `withinBlocklist()`;
+  `getWhiteList()`, `getBlackList()`, `getFirewallIpModel()`, `Models\Ip` and `FirewallIpResource` removed.
+- Managing firewall rules is denied by default until `authorizeManageUsing()` / `authorization.manage` is configured;
+  viewing requires an authenticated panel user.
+- `unban()` only removes temporary bans (`auto_ban`, `loginguard`, `ban`) in exactly the given scope.
+- `FilamentFirewall::ban()` defaults to the new `ban` source.
+
+### Added
+
+- Protect mode middleware with probe blocking, auto-ban (IPv6 per `/64`), rate limiting and blocked-request logging.
+- Allowlist mode (`WhitelistRangeMiddleware` kept as an alias), security headers middleware (HSTS on HTTPS by default).
+- Multi-panel / multi-tenant scoping; `protectPanel()` evaluates with the panel's `scopeUsing()`.
+- Self-lockout guards for Deny rules and for deleting/editing the Allow rule that admits you on Allowlist panels.
+- Warning log when a bypass IP sends `X-Forwarded-For` from an untrusted peer.
+- `filament-firewall:unban` and `filament-firewall:cleanup` commands (cleanup scheduled daily by default).
+
 ## 3.0.1 - 2025-08-13
 
 ### What's Changed in 3.0.1

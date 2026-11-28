@@ -1,7 +1,23 @@
 <?php
 
+declare(strict_types=1);
+
 namespace SolutionForest\FilamentFirewall;
 
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Routing\Router;
+use SolutionForest\FilamentFirewall\Commands\CleanupFirewallCommand;
+use SolutionForest\FilamentFirewall\Commands\UnbanIpCommand;
+use SolutionForest\FilamentFirewall\Listeners\HandleLoginLockedOut;
+use SolutionForest\FilamentFirewall\Middleware\AllowlistFirewall;
+use SolutionForest\FilamentFirewall\Middleware\ProtectWithFirewall;
+use SolutionForest\FilamentFirewall\Middleware\SecurityHeaders;
+use SolutionForest\FilamentFirewall\Middleware\WhitelistRangeMiddleware;
+use SolutionForest\FilamentFirewall\Services\AutoBanService;
+use SolutionForest\FilamentFirewall\Services\FirewallEvaluator;
+use SolutionForest\FilamentFirewall\Services\ProbeDetector;
+use SolutionForest\FilamentFirewall\Services\RuleRepository;
 use Spatie\LaravelPackageTools\Commands\InstallCommand;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -16,31 +32,58 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
             ->hasTranslations()
             ->hasConfigFile()
             ->hasMigrations([
-                'update_firewall_ips_table',
+                'create_filament_firewall_rules_table',
+                'create_filament_firewall_events_table',
+                // Must stay last: imports v4.x `firewall_ips` rows into the v5 rules table (idempotent, no-op on fresh installs).
+                'import_v4_firewall_ips_into_filament_firewall_rules',
             ])
-            ->hasInstallCommand(function (InstallCommand $command) {
+            ->runsMigrations()
+            ->hasCommands([
+                CleanupFirewallCommand::class,
+                UnbanIpCommand::class,
+            ])
+            ->hasInstallCommand(static function (InstallCommand $command): void {
                 $command
                     ->publishConfigFile()
                     ->publishMigrations()
-                    ->startWith(function (InstallCommand $command) {
-                        try {
-                            $command->call('vendor:publish', [
-                                '--tag' => 'firewall',   // Required package
-                            ]);
-                        } catch (\Throwable $th) {
-                            // display error message
-                            $installCommand = 'php artisan vendor:publish --tag=firewall';
-                            $command->error('Failed to publish Akaunting Firewall resources. Please make sure Akaunting Firewall is installed.');
-                            // display instruction to user
-                            $command->info("Please run the following command manually: \n  $installCommand");
-                            // stop execution
-                            exit(1);
-                        }
-                    })
-                    ->endWith(function (InstallCommand $command) {
-                        // run migration
-                        $command->call('migrate');
-                    });
+                    ->askToRunMigrations()
+                    ->askToStarRepoOnGitHub('solutionforest/filament-firewall');
             });
+    }
+
+    public function packageRegistered(): void
+    {
+        // All core services are stateless (reading live config & Laravel Cache per call), so singletons are Octane-safe.
+        $this->app->singleton(RuleRepository::class);
+        $this->app->singleton(ProbeDetector::class);
+        $this->app->singleton(AutoBanService::class);
+        $this->app->singleton(FirewallEvaluator::class);
+        $this->app->singleton(FilamentFirewall::class);
+    }
+
+    public function packageBooted(): void
+    {
+        /** @var Router $router */
+        $router = $this->app->make('router');
+        $router->aliasMiddleware('filament-firewall.protect', ProtectWithFirewall::class);
+        $router->aliasMiddleware('filament-firewall.allowlist', AllowlistFirewall::class);
+        $router->aliasMiddleware('filament-firewall.whitelist', WhitelistRangeMiddleware::class);
+        $router->aliasMiddleware('filament-firewall.headers', SecurityHeaders::class);
+
+        // Optional soft bridge to solution-forest/filament-loginguard (no hard Composer dependency).
+        $loginLockedOutClass = 'SolutionForest\\FilamentLoginGuard\\Events\\LoginLockedOut';
+        if (class_exists($loginLockedOutClass)) {
+            $this->app->make(Dispatcher::class)->listen($loginLockedOutClass, HandleLoginLockedOut::class);
+        }
+
+        $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {
+            if ((bool) config('filament-firewall.maintenance.cleanup.enabled', true)) {
+                $rawCron = config('filament-firewall.maintenance.cleanup.expression', '0 3 * * *');
+                $cron = is_string($rawCron) && trim($rawCron) !== '' ? trim($rawCron) : '0 3 * * *';
+                $schedule->command('filament-firewall:cleanup')
+                    ->cron($cron)
+                    ->withoutOverlapping();
+            }
+        });
     }
 }

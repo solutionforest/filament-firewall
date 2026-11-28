@@ -1,63 +1,76 @@
 {
     "name": "solution-forest/filament-firewall",
-    "description": "This is a middleware for whitelisting/blacklisting for Filament Admin",
+    "description": "Cache-first, Octane-safe, multi-panel & multi-tenant firewall for Laravel 12/13 and Filament 5: IPv4/IPv6 CIDR rules, probe blocking, auto-ban, rate limiting, security headers, and blocked-request logs.",
     "keywords": [
         "Solution Forest",
         "laravel",
-        "filament-firewall"
+        "filament",
+        "filament-plugin",
+        "filament-firewall",
+        "firewall",
+        "waf",
+        "security",
+        "octane",
+        "multi-tenant"
     ],
-    "homepage": "https://github.com/solution-forest/filament-firewall",
+    "homepage": "https://github.com/solutionforest/filament-firewall",
     "support": {
-        "issues": "https://github.com/solution-forest/filament-firewall/issues",
-        "source": "https://github.com/solution-forest/filament-firewall"
+        "issues": "https://github.com/solutionforest/filament-firewall/issues",
+        "source": "https://github.com/solutionforest/filament-firewall"
     },
     "license": "MIT",
-    "authors": [{
-        "name": "Carly",
-        "email": "info@solutionforest.net",
-        "role": "Developer"
-    }],
+    "authors": [
+        {
+            "name": "Solution Forest",
+            "email": "info@solutionforest.net",
+            "role": "Developer"
+        }
+    ],
     "require": {
-        "php": "^8.0",
-        "akaunting/laravel-firewall": ">=2.0",
-        "filament/filament": "^5.0",
-        "spatie/laravel-package-tools": "^1.15.0"
+        "php": "^8.3",
+        "filament/filament": "^5.8",
+        "illuminate/contracts": "^12.0|^13.0",
+        "illuminate/database": "^12.0|^13.0",
+        "illuminate/http": "^12.0|^13.0",
+        "illuminate/support": "^12.0|^13.0",
+        "spatie/laravel-package-tools": "^1.16"
     },
     "require-dev": {
         "larastan/larastan": "^3.0",
-        "laravel/pint": "^1.0",
+        "laravel/pint": "^1.20",
         "nunomaduro/collision": "^8.0",
-        "orchestra/testbench": "^9.0|^10.0",
+        "orchestra/testbench": "^10.0|^11.0",
         "pestphp/pest": "^4.0",
         "pestphp/pest-plugin-arch": "^4.0",
         "pestphp/pest-plugin-laravel": "^4.0",
-        "pestphp/pest-plugin-livewire": "^4.0",
-        "phpstan/extension-installer": "^1.1",
-        "phpstan/phpstan-deprecation-rules": "^2.0",
-        "phpstan/phpstan-phpunit": "^2.0",
-        "rector/rector": "^2.0",
-        "spatie/laravel-ray": "^1.26"
+        "pestphp/pest-plugin-livewire": "^4.0"
+    },
+    "suggest": {
+        "solution-forest/filament-loginguard": "Pairs brute-force login protection and device management with automatic firewall IP bans on login lockouts."
     },
     "autoload": {
         "psr-4": {
-            "SolutionForest\\FilamentFirewall\\": "src",
-            "SolutionForest\\FilamentFirewall\\Database\\Factories\\": "database/factories",
-            "SolutionForest\\FilamentFirewall\\Database\\Seeders\\": "database/seeders"
+            "SolutionForest\\FilamentFirewall\\": "src/",
+            "SolutionForest\\FilamentFirewall\\Database\\Factories\\": "database/factories/",
+            "SolutionForest\\FilamentFirewall\\Database\\Seeders\\": "database/seeders/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "SolutionForest\\FilamentFirewall\\Tests\\": "tests/src"
+            "SolutionForest\\FilamentFirewall\\Tests\\": "tests/src/"
         }
     },
     "scripts": {
         "post-autoload-dump": "@php ./vendor/bin/testbench package:discover --ansi",
-        "analyse": "vendor/bin/phpstan analyse",
+        "analyse": "vendor/bin/phpstan analyse --memory-limit=1G",
         "test": "vendor/bin/pest",
-        "test-coverage": "vendor/bin/pest --coverage",
+        "test:lint": "vendor/bin/pint --test",
         "format": "vendor/bin/pint"
     },
     "extra": {
+        "branch-alias": {
+            "dev-main": "5.x-dev"
+        },
         "laravel": {
             "providers": [
                 "SolutionForest\\FilamentFirewall\\FilamentFirewallServiceProvider"
@@ -70,6 +83,7 @@
     "minimum-stability": "stable",
     "prefer-stable": true,
     "config": {
+        "sort-packages": true,
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "phpstan/extension-installer": true

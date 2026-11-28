@@ -1,5 +1,9 @@
 <?php
 
+declare(strict_types=1);
+
+namespace SolutionForest\FilamentFirewall\Tests;
+
 use BladeUI\Heroicons\BladeHeroiconsServiceProvider;
 use BladeUI\Icons\BladeIconsServiceProvider;
 use Filament\Actions\ActionsServiceProvider;
@@ -7,29 +11,45 @@ use Filament\FilamentServiceProvider;
 use Filament\Forms\FormsServiceProvider;
 use Filament\Infolists\InfolistsServiceProvider;
 use Filament\Notifications\NotificationsServiceProvider;
+use Filament\Schemas\SchemasServiceProvider;
 use Filament\Support\SupportServiceProvider;
 use Filament\Tables\TablesServiceProvider;
 use Filament\Widgets\WidgetsServiceProvider;
-// use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 use Livewire\LivewireServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
 use RyanChandler\BladeCaptureDirective\BladeCaptureDirectiveServiceProvider;
-use SolutionForest\TabLayoutPlugin\TabLayoutPluginServiceProvider;
+use SolutionForest\FilamentFirewall\Facades\FilamentFirewall;
+use SolutionForest\FilamentFirewall\FilamentFirewallServiceProvider;
+use SolutionForest\FilamentFirewall\Tests\Fixtures\AdminPanelProvider;
+use SolutionForest\FilamentFirewall\Tests\Fixtures\TestUser;
 
 class TestCase extends Orchestra
 {
+    use LazilyRefreshDatabase;
+
     protected function setUp(): void
     {
         parent::setUp();
 
-        // Factory::guessFactoryNamesUsing(
-        //     fn (string $modelName) => 'SolutionForest\\TabLayoutPlugin\\Database\\Factories\\' . class_basename($modelName) . 'Factory'
-        // );
+        FilamentFirewall::resolveScopeUsing(null);
     }
 
-    protected function getPackageProviders($app)
+    protected function tearDown(): void
     {
-        return [
+        FilamentFirewall::resolveScopeUsing(null);
+
+        parent::tearDown();
+    }
+
+    /**
+     * @return list<class-string>
+     */
+    protected function getPackageProviders($app): array
+    {
+        $providers = [
             ActionsServiceProvider::class,
             BladeCaptureDirectiveServiceProvider::class,
             BladeHeroiconsServiceProvider::class,
@@ -39,20 +59,40 @@ class TestCase extends Orchestra
             InfolistsServiceProvider::class,
             LivewireServiceProvider::class,
             NotificationsServiceProvider::class,
+            SchemasServiceProvider::class,
             SupportServiceProvider::class,
             TablesServiceProvider::class,
             WidgetsServiceProvider::class,
-            TabLayoutPluginServiceProvider::class,
+            FilamentFirewallServiceProvider::class,
         ];
+
+        sort($providers);
+
+        $providers[] = AdminPanelProvider::class;
+
+        return $providers;
     }
 
-    public function getEnvironmentSetUp($app)
+    public function getEnvironmentSetUp($app): void
     {
         config()->set('database.default', 'testing');
+        config()->set('cache.default', 'array');
+        config()->set('app.key', 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+        config()->set('auth.providers.users.model', TestUser::class);
+    }
 
-        /*
-        $migration = include __DIR__.'/../database/migrations/create_skeleton_table.php.stub';
-        $migration->up();
-        */
+    protected function defineDatabaseMigrations(): void
+    {
+        if (! Schema::hasTable('users')) {
+            Schema::create('users', static function (Blueprint $table): void {
+                $table->id();
+                $table->string('name');
+                $table->string('email')->unique();
+                $table->string('password');
+                $table->boolean('is_super_admin')->default(false);
+                $table->rememberToken();
+                $table->timestamps();
+            });
+        }
     }
 }
