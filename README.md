@@ -55,6 +55,52 @@ FilamentFirewallPlugin::make()
     ->scopeUsing(fn (): ?string => Filament::getTenant() ? 'site:'.Filament::getTenant()->getKey() : null);
 ```
 
+`protectPanel()` evaluates panel requests with the panel's `scopeUsing()` when set, otherwise with the global
+`FilamentFirewall::resolveScopeUsing()` resolver. Panel middleware runs before Filament identifies the tenant, so a
+`scopeUsing()` callback used for request evaluation should not rely solely on `Filament::getTenant()` (read the
+tenant from the route, e.g. `request()->route('tenant')`, if needed).
+
+### Authorization (secure by default)
+
+| Capability | Nothing configured | Configured |
+| --- | --- | --- |
+| View rules & blocked requests | Any **authenticated** panel user | `authorizeViewUsing()` callback or `authorization.view` Gate ability |
+| Manage (create/edit/delete rules, Ban/Allow IP actions) | **Denied** (resources are read-only and show a notice) | `authorizeManageUsing()` callback, `authorization.manage` Gate ability, or (fallback) the configured view callback/ability |
+
+```php
+// Per panel:
+FilamentFirewallPlugin::make()
+    ->authorizeManageUsing(fn ($user): bool => $user->hasRole('security-admin'));
+
+// Or globally via Gate abilities in config/filament-firewall.php:
+'authorization' => ['view' => 'view-firewall', 'manage' => 'manage-firewall'],
+```
+
+### Behind a reverse proxy / CDN
+
+> [!WARNING]
+> `bypass.ips` defaults to `127.0.0.1` and `::1`. If a reverse proxy runs on the same host (nginx, Caddy,
+> Cloudflare Tunnel, a Docker ingress) and neither `filament-firewall.trusted_proxies` nor Laravel's
+> `TrustProxies` is configured, **every visitor appears as `127.0.0.1` and bypasses the firewall**.
+> Configure trusted proxies (or remove the loopback entries). The firewall logs a warning (at most once per
+> hour, cache-throttled) when a bypass IP sends `X-Forwarded-For` from an untrusted peer.
+
+`X-Forwarded-For` entries with ports (`203.0.113.7:5555`, `[2001:db8::1]:443`) are normalized exactly like
+Laravel's `$request->ip()`.
+
+### Auto-ban, rate limiting & retention defaults
+
+- Auto-ban: 5 probe strikes in 10 minutes → 60-minute ban. IPv6 is banned per `/64` (`auto_ban.ipv6_prefix`).
+  Temporary bans are enforced from cache keys (not the per-request rule list), persisted as expiring rules
+  (capped at `auto_ban.max_persisted` = 10,000 rows) and re-hydrated from the DB after a cache flush.
+- Rate limit: 120 requests / 60 s per IP on routes using `filament-firewall.protect`. Livewire endpoints
+  (`livewire/*`, `livewire-*/*`) and panel requests protected via `protectPanel()` are excluded by default
+  (`rate_limit.except_paths`, `rate_limit.apply_to_panels`) so admins polling behind one NAT IP are not throttled.
+- Probe detection inspects only the decoded **path** (`?q=../docs` is not a strike).
+- Blocked-request events are deduped per IP (per `/64` for IPv6) and reason, capped at `events.max_per_minute`,
+  and pruned after 30 days by the scheduled `filament-firewall:cleanup` (enabled by default; requires the
+  Laravel scheduler).
+
 ### Middleware aliases
 
 - `filament-firewall.protect` (`ProtectWithFirewall`) — Protect mode (public & app routes)
@@ -70,6 +116,77 @@ php artisan filament-firewall:cleanup [--days=30]
 
 ## Upgrading from v4.x
 
-- `akaunting/laravel-firewall` has been removed; v5.0 ships its own `filament_firewall_rules` and `filament_firewall_events` tables (run `php artisan migrate`).
-- `WhitelistRangeMiddleware` remains available as a backwards-compatible subclass of `AllowlistFirewall`.
-- `FilamentFirewall::withinWhitelist()` / `withinBlackList()` are replaced by `withinAllowlist()` / `withinBlocklist()`.
+v5.0 is a standalone rewrite: `akaunting/laravel-firewall` is no longer used. Follow these steps in order.
+
+1. **Update the Composer constraint**
+
+   ```bash
+   composer require solution-forest/filament-firewall:^5.0
+   ```
+
+   If nothing else in your app uses `akaunting/laravel-firewall`, you may remove it afterwards
+   (`composer remove akaunting/laravel-firewall`), together with its `config/firewall.php`.
+
+2. **Publish and merge the new config**
+
+   ```bash
+   php artisan vendor:publish --tag=filament-firewall-config --force
+   ```
+
+   The v4 config (`models`, `resources`, `skip_whitelist_range`) is replaced. Move any IPs from
+   `skip_whitelist_range` into `bypass.ips`. Until you do, v5 still honours `filament-firewall.skip_whitelist_range`
+   and akaunting's `firewall.whitelist` as bypass IPs, so nobody is locked out mid-upgrade.
+
+3. **Run the migrations**
+
+   ```bash
+   php artisan migrate
+   ```
+
+   This creates `filament_firewall_rules` and `filament_firewall_events`, then the
+   `import_v4_firewall_ips_into_filament_firewall_rules` migration copies your v4 `firewall_ips` rows:
+
+   - `blocked = false` → **Allow** rule, `blocked = true` → **Deny** rule;
+   - `ip` and `prefix_size` are preserved; rows are imported as **global** rules (`scope = null`) with
+     source `v4_import`; soft-deleted and invalid rows are skipped;
+   - it is idempotent (safe to re-run) and **never modifies or drops `firewall_ips`**; drop it yourself once
+     you have verified the import. Rolling the migration back removes only `v4_import` rules.
+
+   If you publish migrations instead of letting the package run them, re-publish with
+   `php artisan vendor:publish --tag=filament-firewall-migrations` so the import migration is included.
+
+4. **Update code that used renamed APIs**
+
+   | v4.x | v5.0 |
+   | --- | --- |
+   | `FilamentFirewall::withinWhitelist($ip)` | `FilamentFirewall::withinAllowlist($ip, ?$scope)` |
+   | `FilamentFirewall::withinBlackList($ip)` | `FilamentFirewall::withinBlocklist($ip, ?$scope)` |
+   | `getWhiteList()` / `getBlackList()` / `getFirewallIpModel()` | Query `SolutionForest\FilamentFirewall\Models\FirewallRule` (`action` = `allow` / `deny`) |
+   | `Models\Ip`, `FirewallIpResource` | `Models\FirewallRule`, `FirewallRuleResource` (+ `FirewallEventResource`) |
+   | `WhitelistRangeMiddleware` | Still available (alias of `AllowlistFirewall`, `filament-firewall.allowlist`) |
+   | `config('firewall.enabled')` | `config('filament-firewall.enabled')` / `FILAMENT_FIREWALL_ENABLED` |
+
+5. **Configure authorization (behaviour change)**
+
+   In v4 every panel user could manage the firewall. In v5, viewing requires an authenticated panel user and
+   **managing is denied until you configure** `authorizeManageUsing()` (or `authorizeViewUsing()`) on the plugin
+   or the `authorization.manage` / `authorization.view` Gate abilities. See [Authorization](#authorization-secure-by-default).
+
+6. **Review the new defaults (behaviour changes)**
+
+   - **Localhost bypass:** `127.0.0.1` / `::1` are bypassed. Behind a same-host reverse proxy configure
+     `trusted_proxies` / TrustProxies first, otherwise everyone bypasses the firewall (see the warning above).
+   - **Rate limiting** is on (120 req/min per IP) for routes using `filament-firewall.protect`; Livewire and panel
+     requests are excluded by default.
+   - **Probe blocking & auto-ban** are on: scanner paths (`wp-login.php`, `.env`, `.git`, …) return 404 and 5
+     strikes in 10 minutes ban the IP (IPv6: its `/64`) for 60 minutes.
+   - **HSTS:** the `filament-firewall.headers` middleware (or `protectPanel(..., securityHeaders: true)`) sends
+     `Strict-Transport-Security: max-age=31536000; includeSubDomains` on HTTPS responses. Set
+     `headers.strict_transport_security` to `null` if any subdomain is not served over HTTPS.
+   - **Cleanup** of expired rules and events older than 30 days is scheduled daily by default.
+   - **Unban** (`filament-firewall:unban`, `FilamentFirewall::unban()`) only lifts temporary bans
+     (`auto_ban`, `loginguard`, `ban` sources) in the given scope; manual Deny rules are removed in the UI.
+
+7. **Allowlist panels:** if you register the plugin with `protectPanel(FirewallMode::Allowlist)`, make sure your
+   office/VPN Allow rules were imported before deploying. The admin UI refuses to delete or edit the Allow rule
+   that admits your own IP.
