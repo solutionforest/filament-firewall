@@ -39,10 +39,16 @@ return [
     |--------------------------------------------------------------------------
     */
     'bypass' => [
+        // WARNING: if a reverse proxy runs on the same host (nginx, Caddy, Cloudflare Tunnel, Docker ingress)
+        // and `trusted_proxies` / Laravel TrustProxies is NOT configured, every visitor appears as 127.0.0.1
+        // and bypasses the firewall entirely. Configure trusted proxies, or remove these entries.
         'ips' => [
             '127.0.0.1',
             '::1',
         ],
+        // Log a warning (at most once per hour, via cache) when a bypass IP sends X-Forwarded-For from an
+        // untrusted peer, which indicates the misconfiguration above.
+        'warn_on_forwarded_localhost' => true,
         // Glob-style path patterns (leading slash optional) always allowed through the firewall.
         'paths' => [
             'up',

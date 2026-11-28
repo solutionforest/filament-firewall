@@ -8,6 +8,7 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use SolutionForest\FilamentFirewall\Data\FirewallDecision;
@@ -44,7 +45,13 @@ final class FirewallEvaluator
 
         $ip = IpAddress::fromRequest($request);
 
-        if ($ip === '' || $this->isBypassedIp($ip)) {
+        if ($ip === '') {
+            return FirewallDecision::allow('bypass_ip');
+        }
+
+        if ($this->isBypassedIp($ip)) {
+            $this->warnIfBypassedBehindUntrustedProxy($request, $ip);
+
             return FirewallDecision::allow('bypass_ip');
         }
 
@@ -108,6 +115,47 @@ final class FirewallEvaluator
         }
 
         return $ips !== [] && IpAddress::matches($ip, $ips);
+    }
+
+    /**
+     * A bypass IP (default 127.0.0.1 / ::1) carrying X-Forwarded-For from an untrusted peer usually means a
+     * local reverse proxy (nginx, Caddy, Cloudflare Tunnel) is in front of PHP without `trusted_proxies` /
+     * TrustProxies configured: EVERY visitor then appears as localhost and bypasses the firewall.
+     * Logged once per TTL via an atomic Cache::add() (no static state, safe across Octane workers/instances).
+     */
+    private function warnIfBypassedBehindUntrustedProxy(Request $request, string $ip): void
+    {
+        if (! (bool) config('filament-firewall.bypass.warn_on_forwarded_localhost', true)) {
+            return;
+        }
+
+        $forwarded = $request->headers->get('X-Forwarded-For');
+
+        if (! is_string($forwarded) || trim($forwarded) === '' || $request->isFromTrustedProxy()) {
+            return;
+        }
+
+        $rawTrusted = config('filament-firewall.trusted_proxies', []);
+        $trusted = is_array($rawTrusted) ? array_values(array_filter($rawTrusted, is_string(...))) : [];
+        $peer = $request->server->get('REMOTE_ADDR');
+
+        if (is_string($peer) && $trusted !== [] && IpAddress::matches($peer, $trusted)) {
+            return;
+        }
+
+        $warnKey = $this->prefix().':warn:bypass_forwarded';
+
+        if (! $this->store()->add($warnKey, true, 3600)) {
+            return;
+        }
+
+        Log::warning(sprintf(
+            '[filament-firewall] Request from bypass IP [%s] carries X-Forwarded-For [%s] but the peer is not a trusted proxy. '
+            .'If a local reverse proxy sits in front of this app, every visitor bypasses the firewall: configure '
+            .'filament-firewall.trusted_proxies (or Laravel TrustProxies) and/or remove the proxy IP from filament-firewall.bypass.ips.',
+            $ip,
+            mb_substr($forwarded, 0, 200),
+        ));
     }
 
     private function isBypassedPath(Request $request): bool
