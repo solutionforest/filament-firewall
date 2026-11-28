@@ -97,6 +97,7 @@ final class IpAddress
 
     /**
      * Resolve the real client IP, walking X-Forwarded-For right-to-left past configured trusted proxies.
+     * Entries carrying ports (`2.2.2.2:5555`, `[2001:db8::1]:443`) are normalized, never skipped.
      */
     public static function fromRequest(?Request $request = null): string
     {
@@ -125,22 +126,57 @@ final class IpAddress
             return self::normalize($ip);
         }
 
-        $forwarded = array_map('trim', explode(',', $header));
+        // Mirror Symfony Request::normalizeAndFilterClientIps() so the result matches Laravel's
+        // $request->ip() with the same trusted proxies (ports and IPv6 brackets are stripped first).
+        $chain = array_map('trim', explode(',', $header));
+        $chain[] = $ip;
+        $firstTrusted = null;
+        $untrusted = [];
 
-        for ($i = count($forwarded) - 1; $i >= 0; $i--) {
-            $candidate = $forwarded[$i];
+        foreach ($chain as $entry) {
+            $candidate = self::stripPort($entry);
 
             if ($candidate === '' || ! self::isValid($candidate)) {
                 continue;
             }
 
             if (self::matches($candidate, $trusted)) {
+                $firstTrusted ??= $candidate;
+
                 continue;
             }
 
-            return self::normalize($candidate);
+            $untrusted[] = $candidate;
         }
 
-        return self::normalize($ip);
+        if ($untrusted !== []) {
+            return self::normalize($untrusted[count($untrusted) - 1]);
+        }
+
+        return self::normalize($firstTrusted ?? $ip);
+    }
+
+    /**
+     * Strip an optional `:port` from IPv4 entries and `[...]:port` brackets from IPv6 entries
+     * (allowed in Forwarded and seen in X-Forwarded-For from some proxies / load balancers).
+     */
+    public static function stripPort(string $entry): string
+    {
+        $entry = trim($entry);
+
+        if (str_contains($entry, '.')) {
+            $colon = strpos($entry, ':');
+
+            // Same rule as Symfony: a colon after position 0 in a dotted entry is a port separator.
+            return $colon !== false && $colon > 0 ? substr($entry, 0, $colon) : $entry;
+        }
+
+        if (str_starts_with($entry, '[')) {
+            $close = strpos($entry, ']', 1);
+
+            return $close === false ? '' : substr($entry, 1, $close - 1);
+        }
+
+        return $entry;
     }
 }
