@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Filament Firewall | Firewall for Laravel and Filament</title>
+    <meta name="description" content="Manage IPv4 and IPv6 access rules, rate limits, automatic IP bans, and blocked requests in Laravel 12 and 13 with Filament 5.">
+    <link rel="canonical" href="https://solutionforest.github.io/filament-firewall/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Filament Firewall">
+    <meta property="og:title" content="Filament Firewall | Firewall for Laravel and Filament">
+    <meta property="og:description" content="Manage IPv4 and IPv6 access rules, rate limits, automatic IP bans, and blocked requests in Laravel 12 and 13 with Filament 5.">
+    <meta property="og:url" content="https://solutionforest.github.io/filament-firewall/">
+    <meta property="og:image" content="https://solutionforest.github.io/filament-firewall/assets/social-preview.jpg">
+    <meta property="og:image:width" content="1280">
+    <meta property="og:image:height" content="640">
+    <meta property="og:image:alt" content="Filament Firewall cover with an amber shield and the words Firewall for Laravel and Filament">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="stylesheet" href="assets/site.css">
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Filament Firewall",
+        "url": "https://solutionforest.github.io/filament-firewall/",
+        "image": "https://solutionforest.github.io/filament-firewall/assets/social-preview.jpg",
+        "description": "An open-source firewall for Laravel and Filament with IP access rules, rate limits, automatic bans, and blocked-request logs.",
+        "applicationCategory": "SecurityApplication",
+        "softwareRequirements": "PHP ^8.3, Laravel 12 or 13, Filament ^5.8",
+        "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+        },
+        "author": {
+            "@type": "Organization",
+            "name": "Solution Forest",
+            "url": "https://github.com/solutionforest"
+        }
+    }
+    </script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="container header-content">
+            <a class="brand" href="./"><span class="brand-icon" aria-hidden="true"></span> Filament Firewall</a>
+            <nav aria-label="Main navigation">
+                <a href="#features">Features</a>
+                <a href="#install">Install</a>
+                <a href="https://github.com/solutionforest/filament-firewall">GitHub</a>
+            </nav>
+        </div>
+    </header>
+
+    <main>
+        <section class="hero" aria-labelledby="page-title">
+            <div class="container hero-content">
+                <div>
+                    <p class="platform">Laravel 12 &amp; 13 · Filament 5</p>
+                    <h1 id="page-title">Firewall for Laravel &amp; Filament</h1>
+                    <p class="intro">Set IP access rules, rate-limit traffic, and automatically ban repeat offenders. The Filament panel lets you manage rules and see which requests were blocked.</p>
+                    <div class="actions">
+                        <a class="button primary" href="#install">Get started</a>
+                        <a class="button" href="https://github.com/solutionforest/filament-firewall#filament-firewall">Read the documentation</a>
+                    </div>
+                </div>
+                <img class="hero-art" src="assets/firewall-illustration.webp" width="1160" height="773" alt="" fetchpriority="high">
+            </div>
+        </section>
+
+        <section class="container section" id="features" aria-labelledby="features-title">
+            <h2 id="features-title">Firewall features</h2>
+            <div class="feature-grid">
+                <article>
+                    <h3>IP access rules</h3>
+                    <p>Allow or deny individual IPv4 and IPv6 addresses or CIDR ranges. Choose protect mode for public routes or allowlist mode for private panels.</p>
+                </article>
+                <article>
+                    <h3>Rate limits and auto-bans</h3>
+                    <p>Rate-limit public requests, block common scanner probes, and temporarily ban IPs that repeatedly trigger probe detection.</p>
+                </article>
+                <article>
+                    <h3>Rules and blocked requests</h3>
+                    <p>Review blocked requests and manage rules in Filament. Configure panel permissions and scope rules by site or tenant.</p>
+                </article>
+            </div>
+        </section>
+
+        <section class="container section install" id="install" aria-labelledby="install-title">
+            <div>
+                <h2 id="install-title">Install Filament Firewall</h2>
+                <p>Version 5 requires PHP <code>^8.3</code>, Laravel 12 or 13, and Filament <code>^5.8</code>.</p>
+                <p>Using an older stack? See the <a href="https://github.com/solutionforest/filament-firewall#version-compatibility">compatibility table</a>. For an existing v4 installation, follow the <a href="https://github.com/solutionforest/filament-firewall#upgrading-from-v4x">upgrade guide</a>.</p>
+            </div>
+            <div>
+                <pre><code>composer require solution-forest/filament-firewall:^5.0
+php artisan filament-firewall:install</code></pre>
+                <a href="https://github.com/solutionforest/filament-firewall#installation">Register and configure the plugin →</a>
+            </div>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <div class="container footer-content">
+            <a href="https://github.com/solutionforest">Solution Forest</a>
+            <div>
+                <a href="https://github.com/solutionforest/filament-firewall/blob/5.x/LICENSE">MIT License</a>
+                <a href="https://packagist.org/packages/solution-forest/filament-firewall">Packagist</a>
+            </div>
+        </div>
+    </footer>
+</body>
+</html>

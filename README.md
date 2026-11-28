@@ -1,5 +1,7 @@
 # Filament Firewall
 
+[![Filament Firewall cover: IP rules, rate limiting, and auto-bans](docs/assets/cover.webp)](https://solutionforest.github.io/filament-firewall/)
+
 [![PHP 8.3 | 8.4](https://img.shields.io/badge/PHP-8.3%20%7C%208.4-777bb4)](https://php.net)
 [![Laravel 12 | 13](https://img.shields.io/badge/Laravel-12%20%7C%2013-ff2d20)](https://laravel.com)
 [![Filament 5](https://img.shields.io/badge/Filament-5-f59e0b)](https://filamentphp.com)
@@ -18,6 +20,22 @@ Rebuilt from the ground up in **v5.0** with zero third-party firewall dependenci
 - **Security headers (`filament-firewall.headers`):** `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `HSTS` (HTTPS only), and `X-Frame-Options` (skipped when `Content-Security-Policy` already defines `frame-ancestors`).
 - **Multi-panel & multi-tenant native:** Independent per-panel resource toggles, per-panel Gate/closure authorization (`authorizeViewUsing` / `authorizeManageUsing`), custom auth guards, and optional tenant/site scoping (`scopeUsing` + `FilamentFirewall::resolveScopeUsing`).
 - **Pairs with [`solution-forest/filament-loginguard`](https://github.com/solutionforest/filament-loginguard):** Optionally auto-bans IPs at the firewall layer when `LoginLockedOut` fires.
+
+**[Project site](https://solutionforest.github.io/filament-firewall/)** · **[Changelog](CHANGELOG.md)**
+
+## Version compatibility
+
+| Filament Firewall | Filament | Laravel |
+| --- | --- | --- |
+| [5.x](https://github.com/solutionforest/filament-firewall/tree/5.x) (current) | `^5.8` | 12.x, 13.x |
+| [4.x](https://github.com/solutionforest/filament-firewall/tree/4.x) | `^5.0` | 11.x, 12.x, 13.x |
+| [3.x](https://github.com/solutionforest/filament-firewall/tree/3.x) | `^4.0` | 11.x, 12.x, 13.x |
+| [2.x](https://github.com/solutionforest/filament-firewall/tree/2.x) | `^3.0` | 10.x, 11.x, 12.x |
+| [1.x](https://github.com/solutionforest/filament-firewall/tree/1.x) | `^2.0` | 9.x, 10.x |
+
+The legacy rows show which Laravel majors Composer resolves with the latest Git tag in each line. Filament and other dependencies can require a later patch release within a listed Laravel major.
+
+Versions 1.x–4.x use Akaunting Laravel Firewall. If you are moving to the standalone v5 release, follow the [upgrade guide](#upgrading-from-v4x).
 
 ## Installation
 
