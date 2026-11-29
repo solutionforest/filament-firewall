@@ -18,6 +18,8 @@ use Filament\Widgets\WidgetsServiceProvider;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Schema;
+use Laravel\Ai\AiServiceProvider;
+use Laravel\Pennant\PennantServiceProvider;
 use Livewire\LivewireServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
 use RyanChandler\BladeCaptureDirective\BladeCaptureDirectiveServiceProvider;
@@ -51,6 +53,7 @@ class TestCase extends Orchestra
     {
         $providers = [
             ActionsServiceProvider::class,
+            AiServiceProvider::class,
             BladeCaptureDirectiveServiceProvider::class,
             BladeHeroiconsServiceProvider::class,
             BladeIconsServiceProvider::class,
@@ -59,6 +62,7 @@ class TestCase extends Orchestra
             InfolistsServiceProvider::class,
             LivewireServiceProvider::class,
             NotificationsServiceProvider::class,
+            PennantServiceProvider::class,
             SchemasServiceProvider::class,
             SupportServiceProvider::class,
             TablesServiceProvider::class,
@@ -77,6 +81,7 @@ class TestCase extends Orchestra
     {
         config()->set('database.default', 'testing');
         config()->set('cache.default', 'array');
+        config()->set('pennant.default', 'array');
         config()->set('app.key', 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
         config()->set('auth.providers.users.model', TestUser::class);
     }

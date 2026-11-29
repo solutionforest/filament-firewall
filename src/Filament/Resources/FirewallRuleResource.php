@@ -295,6 +295,7 @@ class FirewallRuleResource extends Resource
                         FirewallRule::SOURCE_MANUAL => 'Manual',
                         FirewallRule::SOURCE_AUTO_BAN => 'Auto-ban',
                         FirewallRule::SOURCE_LOGINGUARD => 'LoginGuard',
+                        FirewallRule::SOURCE_AI => 'AI review',
                     ]),
                 TrashedFilter::make(),
             ])

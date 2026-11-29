@@ -40,6 +40,9 @@ final class FirewallRule extends Model
     /** Temporary bans issued programmatically via FilamentFirewall::ban() / the API. */
     public const string SOURCE_BAN = 'ban';
 
+    /** Temporary bans issued by the optional AI review (`filament-firewall.ai.auto_ban`). */
+    public const string SOURCE_AI = 'ai';
+
     /** Rules imported from the v4.x `firewall_ips` table by the upgrade migration. */
     public const string SOURCE_V4_IMPORT = 'v4_import';
 
@@ -114,7 +117,7 @@ final class FirewallRule extends Model
      */
     public static function banSources(): array
     {
-        return [self::SOURCE_AUTO_BAN, self::SOURCE_LOGINGUARD, self::SOURCE_BAN];
+        return [self::SOURCE_AUTO_BAN, self::SOURCE_LOGINGUARD, self::SOURCE_BAN, self::SOURCE_AI];
     }
 
     public function isCacheBan(): bool

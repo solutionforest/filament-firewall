@@ -11,6 +11,7 @@ use Filament\Panel;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use SolutionForest\FilamentFirewall\Enums\FirewallMode;
+use SolutionForest\FilamentFirewall\Filament\Resources\FirewallAiReviewResource;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallEventResource;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource;
 use SolutionForest\FilamentFirewall\Middleware\AllowlistPanelFirewall;
@@ -26,6 +27,8 @@ class FilamentFirewallPlugin implements Plugin
 
     protected bool $eventsResourceEnabled = true;
 
+    protected bool $aiReviewsResourceEnabled = true;
+
     protected ?FirewallMode $panelFirewallMode = null;
 
     protected bool $panelSecurityHeaders = false;
@@ -35,6 +38,8 @@ class FilamentFirewallPlugin implements Plugin
     protected ?int $rulesNavigationSort = null;
 
     protected ?int $eventsNavigationSort = null;
+
+    protected ?int $aiReviewsNavigationSort = null;
 
     /** @var (Closure(Authenticatable): bool)|null */
     protected ?Closure $authorizeViewUsing = null;
@@ -64,6 +69,16 @@ class FilamentFirewallPlugin implements Plugin
         return $this;
     }
 
+    /**
+     * Show the AI Review resource on this panel (it only appears while `filament-firewall.ai.enabled` is true).
+     */
+    public function aiReviewsResource(bool $condition = true): static
+    {
+        $this->aiReviewsResourceEnabled = $condition;
+
+        return $this;
+    }
+
     public function protectPanel(FirewallMode $mode = FirewallMode::Protect, bool $securityHeaders = false): static
     {
         $this->panelFirewallMode = $mode;
@@ -79,10 +94,11 @@ class FilamentFirewallPlugin implements Plugin
         return $this;
     }
 
-    public function navigationSort(?int $rulesSort, ?int $eventsSort = null): static
+    public function navigationSort(?int $rulesSort, ?int $eventsSort = null, ?int $aiReviewsSort = null): static
     {
         $this->rulesNavigationSort = $rulesSort;
         $this->eventsNavigationSort = $eventsSort ?? ($rulesSort !== null ? $rulesSort + 1 : null);
+        $this->aiReviewsNavigationSort = $aiReviewsSort ?? ($this->eventsNavigationSort !== null ? $this->eventsNavigationSort + 1 : null);
 
         return $this;
     }
@@ -130,6 +146,11 @@ class FilamentFirewallPlugin implements Plugin
         return $this->eventsResourceEnabled;
     }
 
+    public function hasAiReviewsResource(): bool
+    {
+        return $this->aiReviewsResourceEnabled;
+    }
+
     public function getNavigationGroup(): ?string
     {
         if ($this->navigationGroup !== null) {
@@ -161,6 +182,17 @@ class FilamentFirewallPlugin implements Plugin
         $configured = config('filament-firewall.navigation.events_sort', 91);
 
         return is_int($configured) ? $configured : (is_numeric($configured) ? (int) $configured : 91);
+    }
+
+    public function getAiReviewsNavigationSort(): ?int
+    {
+        if ($this->aiReviewsNavigationSort !== null) {
+            return $this->aiReviewsNavigationSort;
+        }
+
+        $configured = config('filament-firewall.navigation.ai_reviews_sort', 92);
+
+        return is_int($configured) ? $configured : (is_numeric($configured) ? (int) $configured : 92);
     }
 
     /**
@@ -223,6 +255,11 @@ class FilamentFirewallPlugin implements Plugin
 
         if ($this->eventsResourceEnabled) {
             $resources[] = FirewallEventResource::class;
+        }
+
+        // Registered regardless of ai.enabled so toggling the env flag needs no panel change; canAccess() hides it.
+        if ($this->aiReviewsResourceEnabled) {
+            $resources[] = FirewallAiReviewResource::class;
         }
 
         if ($resources !== []) {

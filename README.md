@@ -21,6 +21,8 @@ Rebuilt from the ground up in **v5.0** with zero third-party firewall dependenci
 - **Multi-panel & multi-tenant native:** Independent per-panel resource toggles, per-panel Gate/closure authorization (`authorizeViewUsing` / `authorizeManageUsing`), custom auth guards, and optional tenant/site scoping (`scopeUsing` + `FilamentFirewall::resolveScopeUsing`).
 - **Pairs with [`solution-forest/filament-loginguard`](https://github.com/solutionforest/filament-loginguard):** Optionally auto-bans IPs at the firewall layer when `LoginLockedOut` fires.
 
+- **Experimental, optional AI review:** AI-scored triage of blocked traffic with an admin review queue, optional temporary auto-bans, and visitor unblock appeals. Uses [laravel/ai](https://github.com/laravel/ai) or a logged-in local CLI. Off by default and can be switched with a Laravel Pennant flag ([details](#optional-ai-review-experimental)).
+
 **[Project site](https://solutionforest.github.io/filament-firewall/)** · **[Changelog](CHANGELOG.md)**
 
 ## Version compatibility
@@ -144,7 +146,166 @@ Laravel's `$request->ip()`.
 ```bash
 php artisan filament-firewall:unban 203.0.113.10 [--scope=site:1]
 php artisan filament-firewall:cleanup [--days=30]
+php artisan filament-firewall:ai-review [--scope=site:1] [--limit=20]   # optional AI review
+php artisan filament-firewall:ai-test
 ```
+
+## Optional AI review (experimental)
+
+> [!WARNING]
+> **The AI review is an experimental feature.** Its configuration, database table, prompts and behaviour may
+> change in minor releases until it is marked stable. It is **off by default**, AI verdicts are judgment calls
+> rather than proof, and it never runs on the request path. Try it on a staging site first.
+
+### Turning it on and off
+
+The master switch is `FILAMENT_FIREWALL_AI_ENABLED`. To switch the feature at runtime without a deploy (for
+example, per environment or during an incident), add a [Laravel Pennant](https://laravel.com/docs/pennant)
+feature flag:
+
+```bash
+composer require laravel/pennant
+```
+
+```dotenv
+FILAMENT_FIREWALL_AI_ENABLED=true
+FILAMENT_FIREWALL_AI_FEATURE=filament-firewall-ai
+```
+
+```php
+use Laravel\Pennant\Feature;
+
+// AppServiceProvider::boot(): off until you activate it.
+Feature::define('filament-firewall-ai', fn (): bool => false);
+
+// Turn it on or off (tinker, a command, or an admin action). The flag uses Pennant's global (null) scope, so
+// it applies to web requests, the scheduler and queues alike.
+Feature::for(null)->activate('filament-firewall-ai');
+Feature::for(null)->deactivate('filament-firewall-ai');
+```
+
+- AI is on only when `FILAMENT_FIREWALL_AI_ENABLED=true` **and** the Pennant feature is active.
+  `FILAMENT_FIREWALL_AI_ENABLED=false` always wins.
+- When it is off, nothing is scheduled, the AI Review page and *Ask AI* are hidden, and blocked visitors see no
+  appeal link. Existing reviews and AI bans stay in place until they expire or an admin lifts them.
+- The result is cached for `ai.feature_cache_seconds` (30s) so the firewall's request path never queries
+  Pennant storage. Call `app(\SolutionForest\FilamentFirewall\Ai\AiManager::class)->forgetFeatureCache()` after
+  toggling to apply the change immediately.
+- If `FILAMENT_FIREWALL_AI_FEATURE` is set but Pennant is not installed, AI stays off.
+
+### How it works
+
+The firewall can ask an AI model to triage blocked traffic. It is **off** until you enable it and configure a
+connection. When it is on, a scheduled job (every 15 minutes by default) does the following:
+
+1. Groups recent blocked requests per IP (IPv6 per `/64`) and skips bypassed, trusted-proxy and allowlisted IPs.
+2. Sends the model a summary for each IP: block reasons, counts, the most requested paths (without query
+   strings) and user agents.
+3. Stores the model's verdict (`malicious` / `benign` / `unsure`), confidence (0–100), a one-sentence summary
+   and its evidence in `filament_firewall_ai_reviews` for admins to review.
+4. By default, **temporarily** bans an IP when the model rates it `malicious` with at least 90% confidence. These
+   bans have the rule source `ai` and are capped per day. The AI never allowlists or unbans anyone.
+
+It never runs on the request path. If the model times out, returns an error or hits the budget, the run is
+skipped and traffic is not affected.
+
+AI calls go through [laravel/ai](https://github.com/laravel/ai), so any provider it supports works. Configure
+providers and keys in `config/ai.php` (`php artisan vendor:publish --tag=ai-config`), then enable the review:
+
+```dotenv
+OPENAI_API_KEY=sk-...                   # or ANTHROPIC_API_KEY, GEMINI_API_KEY, XAI_API_KEY, OPENROUTER_API_KEY, ...
+FILAMENT_FIREWALL_AI_ENABLED=true
+FILAMENT_FIREWALL_AI_PROVIDER=openai    # provider name from config/ai.php (default: ai.default)
+FILAMENT_FIREWALL_AI_MODEL=             # optional; the provider's default text model when empty
+```
+
+To use an **OpenAI-compatible gateway** (LiteLLM, Cloudflare AI Gateway, an in-house gateway, vLLM, LM Studio), use
+laravel/ai's `openai-compatible` provider:
+
+```dotenv
+OPENAI_COMPATIBLE_URL=https://ai-gateway.example.com/v1
+OPENAI_COMPATIBLE_API_KEY=...
+FILAMENT_FIREWALL_AI_PROVIDER=openai-compatible
+FILAMENT_FIREWALL_AI_MODEL=your-model
+```
+
+```bash
+php artisan filament-firewall:ai-test      # check the connection (sends no traffic data)
+php artisan filament-firewall:ai-review    # run a review now [--scope=site:1] [--global] [--limit=20]
+```
+
+### Local subscription login (CLI driver, experimental)
+
+Instead of an API key, reviews can run through a coding-agent CLI that is already installed and **logged in with
+your subscription** on the server:
+
+```dotenv
+FILAMENT_FIREWALL_AI_CONNECTION=cli
+FILAMENT_FIREWALL_AI_CLI=claude          # claude | codex | cursor | opencode | pi | grok
+FILAMENT_FIREWALL_AI_CLI_MODEL=          # optional, passed with the CLI's model flag
+```
+
+| Preset | Log in once with | Runs |
+| --- | --- | --- |
+| `claude` | `claude login` (Claude Code) | `claude --print --output-format json --tools "" --json-schema …` (prompt on stdin) |
+| `codex` | `codex login` (Codex CLI) | `codex exec --sandbox read-only --output-schema … --output-last-message … -` |
+| `cursor` | `cursor-agent login` | `cursor-agent --print --output-format json --mode ask --trust …` |
+| `opencode` | `opencode auth login` (any provider, incl. xAI Grok OAuth) | `opencode run --pure --agent plan …` |
+| `pi` | `pi`, then `/login` | `pi --print --no-tools --no-session --no-context-files …` |
+| `grok` | `grok login` (xAI Grok Build, beta) | `grok exec …` (headless flags may change; override `command` if needed) |
+
+- Each call runs in a fresh, empty temporary directory, with tools disabled or read-only where the CLI supports
+  it, and one call at a time. The driver only runs the binary and never reads the CLI's stored credentials.
+- The CLI must be logged in for **the OS user that runs it**: the scheduler user for `ai-review`, and the PHP-FPM
+  user for *Ask AI* and appeal scoring. It doesn't work on serverless hosts such as Laravel Cloud or Vapor.
+- Calls are slower than an API (from a few seconds to about 90s for Cursor). `timeout` defaults to 180 seconds.
+- To use another CLI or different flags, set `filament-firewall.ai.connections.cli.command` to a list of arguments.
+  It supports `{prompt}`, `{schema}`, `{schema_file}`, `{output_file}` and `{model}` placeholders, and the prompt
+  goes on stdin when there's no `{prompt}`.
+- Subscriptions are meant for personal use. Check that your plan's terms allow automated server use, and prefer
+  an API key or gateway for production.
+
+- **Privacy.** By default the model receives a keyed hash of each IP (HMAC with `APP_KEY`), not the address
+  itself (`ai.privacy.hash_ip`). Admins still see the real IP. Request paths and, unless you turn off
+  `ai.privacy.send_user_agent`, user agents are sent to the provider you configure.
+- **Cost.** IPs are sent in batches (`ai.review.batch_size`), an IP is not reviewed again within
+  `ai.review.reuse_verdict_hours`, and `ai.budget.max_calls_per_day` caps model calls per day.
+- **Prompt injection.** Paths and user agents are controlled by attackers. They are passed to the model as
+  quoted data, and its answer is validated against a schema. The worst case is a temporary, capped ban, and
+  allowlisted, bypassed and trusted-proxy IPs are never banned.
+- **Custom backends.** Register a driver with `app(AiManager::class)->extend('name', fn (array $config): AiDriver => ...)`
+  and reference it from a connection's `driver` key in `filament-firewall.ai.connections`.
+- **Testing your app.** Fake the model with laravel/ai: `FirewallReviewAgent::fake([...])`.
+
+### AI Review page and Ask AI
+
+While AI is enabled, each panel gets an **AI Review** page next to *Blocked Requests*, with a badge counting
+pending reviews. Each row shows the AI verdict and confidence (for example `Malicious 92%`), the one-line summary,
+and the evidence behind it. Admins with manage permission can:
+
+- **Ban**: add a permanent manual Deny rule for the subject (the IPv4 address or the IPv6 `/64`).
+- **Allow / Approve**: add an Allow rule for the IP and lift any temporary ban on it, including AI bans.
+- **Dismiss / Reject**: close the review without changing any rules.
+
+Ban and dismiss also work as bulk actions. The self-lockout guard applies to every ban. *Blocked Requests* gets an
+**Ask AI** action that reviews one IP on demand: it looks back 24 hours and never auto-bans. To hide the page on a
+panel, use `FilamentFirewallPlugin::make()->aiReviewsResource(false)`.
+
+### Visitor unblock appeals
+
+When AI is enabled, a visitor blocked by a deny rule or a temporary ban (`ai.appeals.reasons`) sees a link in the
+403 response. It opens a small form at `/firewall/appeal` (`ai.appeals.path`) where they can explain what they were
+doing.
+
+- The link is signed, expires after `ai.appeals.link_ttl_minutes`, and only works from the IP (or IPv6 `/64`) it was
+  issued to. The form uses no session, cookies or CSRF token, and the path gets through the firewall on its own.
+- Each IP can send `ai.appeals.max_per_ip_per_day` appeals (default 1) and has at most one open appeal. A
+  honeypot field drops simple bots.
+- The AI scores each appeal (is this a real person who was blocked by mistake?) after the response is sent, and
+  the scheduled review catches anything missed. Appeals appear on the AI Review page with **Approve** and
+  **Reject**. **The AI never unblocks anyone.** Only an admin's Approve does.
+- Signed links need correct absolute URLs. Behind a proxy, configure `TrustProxies` (or `URL::forceScheme('https')`)
+  so the scheme and host match. Turn the feature off with `FILAMENT_FIREWALL_AI_APPEALS=false`.
 
 ## Upgrading from v4.x
 

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace SolutionForest\FilamentFirewall\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Database\QueryException;
+use SolutionForest\FilamentFirewall\Models\FirewallAiReview;
 use SolutionForest\FilamentFirewall\Models\FirewallEvent;
 use SolutionForest\FilamentFirewall\Models\FirewallRule;
 use SolutionForest\FilamentFirewall\Services\RuleRepository;
@@ -40,11 +42,24 @@ final class CleanupFirewallCommand extends Command
             ->where('created_at', '<', now()->subDays($days))
             ->delete();
 
+        $rawReviewDays = config('filament-firewall.ai.review.retention_days', 90);
+        $reviewDays = max(1, is_numeric($rawReviewDays) ? (int) $rawReviewDays : 90);
+
+        try {
+            $prunedReviews = FirewallAiReview::query()
+                ->where('created_at', '<', now()->subDays($reviewDays))
+                ->delete();
+        } catch (QueryException) {
+            // The AI reviews migration has not run (published migrations from an older release).
+            $prunedReviews = 0;
+        }
+
         $this->components->info(sprintf(
-            'Cleaned up %d expired firewall rule(s) and %d event(s) older than %d day(s).',
+            'Cleaned up %d expired firewall rule(s), %d event(s) older than %d day(s) and %d AI review(s).',
             is_int($expiredRules) ? $expiredRules : 0,
             is_int($prunedEvents) ? $prunedEvents : 0,
             $days,
+            is_int($prunedReviews) ? $prunedReviews : 0,
         ));
 
         return self::SUCCESS;
