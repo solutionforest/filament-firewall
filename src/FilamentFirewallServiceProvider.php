@@ -44,8 +44,10 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
                 'create_filament_firewall_rules_table',
                 'create_filament_firewall_events_table',
                 'create_filament_firewall_ai_reviews_table',
-                // Must stay last: imports v4.x `firewall_ips` rows into the v5 rules table (idempotent, no-op on fresh installs).
+                // Imports v4.x `firewall_ips` rows into the v5 rules table (idempotent, no-op on fresh installs).
                 'import_v4_firewall_ips_into_filament_firewall_rules',
+                // Added in 5.1.0-beta.2; named to load after the create migration (file-name order).
+                'update_filament_firewall_ai_reviews_add_votes_column',
             ])
             ->runsMigrations()
             ->hasCommands([

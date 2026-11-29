@@ -22,6 +22,7 @@ use SolutionForest\FilamentFirewall\Enums\AiVerdict;
  * @property int $confidence
  * @property string $summary
  * @property list<string>|null $evidence
+ * @property list<array{model: string, verdict: string, confidence: int, summary: string}>|null $votes
  * @property string|null $message
  * @property string|null $contact
  * @property string|null $model
@@ -61,6 +62,7 @@ final class FirewallAiReview extends Model
         'confidence',
         'summary',
         'evidence',
+        'votes',
         'message',
         'contact',
         'model',
@@ -82,12 +84,27 @@ final class FirewallAiReview extends Model
             'status' => AiReviewStatus::class,
             'confidence' => 'integer',
             'evidence' => 'array',
+            'votes' => 'array',
             'event_count' => 'integer',
             'first_seen_at' => 'datetime',
             'last_seen_at' => 'datetime',
             'reviewed_by' => 'integer',
             'reviewed_at' => 'datetime',
         ];
+    }
+
+    /**
+     * "2/3 agree" style label for consensus reviews, or null for single-model reviews.
+     */
+    public function agreementLabel(): ?string
+    {
+        if ($this->votes === null || count($this->votes) === 0) {
+            return null;
+        }
+
+        $agree = count(array_filter($this->votes, fn (array $vote): bool => $vote['verdict'] === $this->verdict->value));
+
+        return sprintf('%d/%d agree', $agree, count($this->votes));
     }
 
     /**

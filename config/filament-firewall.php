@@ -257,6 +257,21 @@ return [
             ],
         ],
 
+        // Several models vote on every subject; an auto-ban needs at least `min_agree` of them to rate it
+        // `malicious` with confidence >= auto_ban.min_confidence. Without that agreement the review is stored for
+        // an admin and nothing is banned. Each model costs one call per batch (counted against the budget).
+        'consensus' => [
+            'enabled' => (bool) env('FILAMENT_FIREWALL_AI_CONSENSUS', false),
+            // Connection names from `connections`, or inline laravel/ai entries: ['provider' => 'anthropic', 'model' => null].
+            'models' => [
+                // ['provider' => 'openai'],
+                // ['provider' => 'anthropic'],
+                // ['provider' => 'gemini'],
+                // 'cli',
+            ],
+            'min_agree' => 2,
+        ],
+
         'review' => [
             // Cron expression for the scheduled `filament-firewall:ai-review` run (null disables scheduling).
             'schedule' => '*/15 * * * *',

@@ -117,6 +117,44 @@ final class AiManager
             throw new AiException("AI connection [{$name}] is not defined in filament-firewall.ai.connections.");
         }
 
+        return $this->make($config, $name);
+    }
+
+    /**
+     * The model(s) to ask: the configured connection, or every `ai.consensus.models` entry when consensus is on.
+     *
+     * @throws AiException When a connection is missing or misconfigured.
+     */
+    public function panel(): AiPanel
+    {
+        $models = config('filament-firewall.ai.consensus.models', []);
+
+        if (! (bool) config('filament-firewall.ai.consensus.enabled', false) || ! is_array($models) || $models === []) {
+            return AiPanel::single($this->driver());
+        }
+
+        $members = [];
+
+        foreach (array_values($models) as $index => $model) {
+            $members[] = match (true) {
+                // A connection name from `ai.connections`.
+                is_string($model) => $this->driver($model),
+                // Inline laravel/ai shorthand: ['provider' => 'anthropic', 'model' => '...'], or a full connection array.
+                is_array($model) => $this->make(['driver' => 'laravel_ai', ...$model], 'consensus.models.'.$index),
+                default => throw new AiException("Invalid entry at filament-firewall.ai.consensus.models.{$index}."),
+            };
+        }
+
+        $rawMinAgree = config('filament-firewall.ai.consensus.min_agree', 2);
+
+        return new AiPanel($members, max(1, is_numeric($rawMinAgree) ? (int) $rawMinAgree : 2));
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $config
+     */
+    private function make(array $config, string $name): AiDriver
+    {
         $driver = $config['driver'] ?? null;
 
         if (! is_string($driver) || $driver === '') {

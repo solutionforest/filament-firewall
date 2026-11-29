@@ -158,7 +158,7 @@ class FirewallEventResource extends Resource
                         }
 
                         Notification::make()
-                            ->title(sprintf('AI: %s %d%%', $review->verdict->label(), $review->confidence))
+                            ->title(sprintf('AI: %s %d%%', $review->verdict->label(), $review->confidence).($review->agreementLabel() !== null ? ' · '.$review->agreementLabel() : ''))
                             ->body($review->summary.' Saved to AI Review.')
                             ->color($review->verdict->color())
                             ->persistent()
