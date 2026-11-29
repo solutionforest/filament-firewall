@@ -233,6 +233,21 @@ return [
                 'model' => env('FILAMENT_FIREWALL_AI_MODEL'),
                 'timeout' => 60,
             ],
+
+            // Local subscription login (experimental): runs a coding-agent CLI that is installed and logged in for
+            // the OS user running the scheduler / queue (`claude login`, `codex login`, `cursor-agent login`,
+            // `opencode auth login`, pi `/login`, `grok login`). No API key needed. Presets: claude, codex, cursor,
+            // opencode, pi, grok. Override `command` (list of arguments) if your CLI version needs other flags.
+            // Not for serverless hosts. Check that your subscription's terms allow automated use.
+            'cli' => [
+                'driver' => 'cli',
+                'preset' => env('FILAMENT_FIREWALL_AI_CLI', 'claude'),
+                // Optional model name passed with the preset's model flag.
+                'model' => env('FILAMENT_FIREWALL_AI_CLI_MODEL'),
+                'timeout' => 180,
+                // Extra environment variables for the CLI process (e.g. a custom HOME or PATH).
+                'env' => [],
+            ],
         ],
 
         'review' => [

@@ -189,6 +189,37 @@ php artisan filament-firewall:ai-test      # check the connection (sends no traf
 php artisan filament-firewall:ai-review    # run a review now [--scope=site:1] [--global] [--limit=20]
 ```
 
+### Local subscription login (CLI driver, experimental)
+
+Instead of an API key, reviews can run through a coding-agent CLI that is already installed and **logged in with
+your subscription** on the server:
+
+```dotenv
+FILAMENT_FIREWALL_AI_CONNECTION=cli
+FILAMENT_FIREWALL_AI_CLI=claude          # claude | codex | cursor | opencode | pi | grok
+FILAMENT_FIREWALL_AI_CLI_MODEL=          # optional, passed with the CLI's model flag
+```
+
+| Preset | Log in once with | Runs |
+| --- | --- | --- |
+| `claude` | `claude login` (Claude Code) | `claude --print --output-format json --tools "" --json-schema …` (prompt on stdin) |
+| `codex` | `codex login` (Codex CLI) | `codex exec --sandbox read-only --output-schema … --output-last-message … -` |
+| `cursor` | `cursor-agent login` | `cursor-agent --print --output-format json --mode ask --trust …` |
+| `opencode` | `opencode auth login` (any provider, incl. xAI Grok OAuth) | `opencode run --pure --agent plan …` |
+| `pi` | `pi`, then `/login` | `pi --print --no-tools --no-session --no-context-files …` |
+| `grok` | `grok login` (xAI Grok Build, beta) | `grok exec …` (headless flags may change; override `command` if needed) |
+
+- Each call runs in a fresh, empty temporary directory, with tools disabled or read-only where the CLI supports
+  it, and one call at a time. The driver only runs the binary and never reads the CLI's stored credentials.
+- The CLI must be logged in for **the OS user that runs it**: the scheduler user for `ai-review`, and the PHP-FPM
+  user for *Ask AI* and appeal scoring. It doesn't work on serverless hosts such as Laravel Cloud or Vapor.
+- Calls are slower than an API (from a few seconds to about 90s for Cursor). `timeout` defaults to 180 seconds.
+- To use another CLI or different flags, set `filament-firewall.ai.connections.cli.command` to a list of arguments.
+  It supports `{prompt}`, `{schema}`, `{schema_file}`, `{output_file}` and `{model}` placeholders, and the prompt
+  goes on stdin when there's no `{prompt}`.
+- Subscriptions are meant for personal use. Check that your plan's terms allow automated server use, and prefer
+  an API key or gateway for production.
+
 - **Privacy.** By default the model receives a keyed hash of each IP (HMAC with `APP_KEY`), not the address
   itself (`ai.privacy.hash_ip`). Admins still see the real IP. Request paths and, unless you turn off
   `ai.privacy.send_user_agent`, user agents are sent to the provider you configure.

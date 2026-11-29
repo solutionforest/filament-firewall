@@ -6,12 +6,13 @@ namespace SolutionForest\FilamentFirewall\Ai;
 
 use Closure;
 use SolutionForest\FilamentFirewall\Ai\Contracts\AiDriver;
+use SolutionForest\FilamentFirewall\Ai\Drivers\CliDriver;
 use SolutionForest\FilamentFirewall\Ai\Drivers\LaravelAiDriver;
 
 /**
  * Resolves the configured AI connection (`filament-firewall.ai.connection`) to a driver.
  *
- * Built-in driver: `laravel_ai` (laravel/ai). Register more with `extend()` at boot, e.g. to bridge laravel/ai or Prism:
+ * Built-in drivers: `laravel_ai` (laravel/ai) and `cli` (local subscription CLIs). Register more with `extend()` at boot, e.g. to bridge laravel/ai or Prism:
  * `app(AiManager::class)->extend('prism', fn (array $config): AiDriver => new PrismDriver($config));`
  */
 final class AiManager
@@ -61,6 +62,7 @@ final class AiManager
 
         return match ($driver) {
             'laravel_ai' => LaravelAiDriver::fromConfig($config),
+            'cli' => CliDriver::fromConfig($config),
             default => throw new AiException("Unsupported AI driver [{$driver}] for connection [{$name}]."),
         };
     }
