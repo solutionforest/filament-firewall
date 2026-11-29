@@ -6,12 +6,12 @@ namespace SolutionForest\FilamentFirewall\Ai;
 
 use Closure;
 use SolutionForest\FilamentFirewall\Ai\Contracts\AiDriver;
-use SolutionForest\FilamentFirewall\Ai\Drivers\OpenAiCompatibleDriver;
+use SolutionForest\FilamentFirewall\Ai\Drivers\LaravelAiDriver;
 
 /**
  * Resolves the configured AI connection (`filament-firewall.ai.connection`) to a driver.
  *
- * Built-in driver: `openai_compatible`. Register more with `extend()` at boot, e.g. to bridge laravel/ai or Prism:
+ * Built-in driver: `laravel_ai` (laravel/ai). Register more with `extend()` at boot, e.g. to bridge laravel/ai or Prism:
  * `app(AiManager::class)->extend('prism', fn (array $config): AiDriver => new PrismDriver($config));`
  */
 final class AiManager
@@ -60,15 +60,15 @@ final class AiManager
         }
 
         return match ($driver) {
-            'openai_compatible' => OpenAiCompatibleDriver::fromConfig($config),
+            'laravel_ai' => LaravelAiDriver::fromConfig($config),
             default => throw new AiException("Unsupported AI driver [{$driver}] for connection [{$name}]."),
         };
     }
 
     public function connectionName(): string
     {
-        $name = config('filament-firewall.ai.connection', 'openai');
+        $name = config('filament-firewall.ai.connection', 'default');
 
-        return is_string($name) && trim($name) !== '' ? trim($name) : 'openai';
+        return is_string($name) && trim($name) !== '' ? trim($name) : 'default';
     }
 }

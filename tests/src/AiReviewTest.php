@@ -3,11 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Console\Scheduling\Schedule;
-use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
+use Laravel\Ai\Prompts\AgentPrompt;
 use SolutionForest\FilamentFirewall\Ai\AiManager;
 use SolutionForest\FilamentFirewall\Ai\Contracts\AiDriver;
+use SolutionForest\FilamentFirewall\Ai\FirewallReviewAgent;
 use SolutionForest\FilamentFirewall\Enums\AiReviewStatus;
 use SolutionForest\FilamentFirewall\Enums\AiVerdict;
 use SolutionForest\FilamentFirewall\Enums\RuleAction;
@@ -17,8 +17,6 @@ use SolutionForest\FilamentFirewall\Models\FirewallEvent;
 use SolutionForest\FilamentFirewall\Models\FirewallRule;
 use SolutionForest\FilamentFirewall\Services\AiReviewService;
 
-const AI_ENDPOINT = 'https://ai.test/v1/chat/completions';
-
 beforeEach(function (): void {
     Cache::flush();
     app(AiManager::class)->forgetExtensions();
@@ -26,10 +24,10 @@ beforeEach(function (): void {
     config()->set('filament-firewall.bypass.ips', ['127.0.0.1', '::1']);
     config()->set('filament-firewall.trusted_proxies', []);
     config()->set('filament-firewall.ai.enabled', true);
-    config()->set('filament-firewall.ai.connection', 'openai');
-    config()->set('filament-firewall.ai.connections.openai.base_url', 'https://ai.test/v1');
-    config()->set('filament-firewall.ai.connections.openai.api_key', 'sk-test');
-    config()->set('filament-firewall.ai.connections.openai.model', 'test-model');
+    config()->set('filament-firewall.ai.connection', 'default');
+    config()->set('filament-firewall.ai.connections.default.provider', null);
+    config()->set('filament-firewall.ai.connections.default.model', null);
+    config()->set('ai.default', 'openai');
 });
 
 function blockedRequests(string $ip, int $count, string $reason = FirewallEvent::REASON_PROBE, ?string $scope = null, string $path = '/.env'): void
@@ -53,24 +51,51 @@ function blockedRequests(string $ip, int $count, string $reason = FirewallEvent:
  */
 function aiAnswers(array $results): void
 {
-    Http::fake([AI_ENDPOINT => Http::response([
-        'choices' => [['message' => ['content' => json_encode(['results' => $results])]]],
-    ])]);
+    FirewallReviewAgent::fake(fn (): array => ['results' => $results]);
 }
 
 /**
- * Fake endpoint that echoes one verdict per subject id it receives.
+ * Fake model that returns one verdict per subject id found in the prompt.
  */
 function aiAnswersEvery(string $verdict, int $confidence): void
 {
-    Http::fake([AI_ENDPOINT => function (HttpRequest $request) use ($verdict, $confidence) {
-        preg_match_all('/"id": "(s\d+)"/', (string) $request['messages'][1]['content'], $matches);
+    FirewallReviewAgent::fake(function (string $prompt) use ($verdict, $confidence): array {
+        preg_match_all('/"id": "(s\d+)"/', $prompt, $matches);
 
-        return Http::response(['choices' => [['message' => ['content' => json_encode(['results' => array_map(
+        return ['results' => array_map(
             static fn (string $id): array => ['id' => $id, 'verdict' => $verdict, 'confidence' => $confidence, 'summary' => "Verdict for {$id}", 'evidence' => []],
             $matches[1],
-        )])]]]]);
-    }]);
+        )];
+    });
+}
+
+function aiFails(string $message): void
+{
+    FirewallReviewAgent::fake(fn () => throw new RuntimeException($message));
+}
+
+/**
+ * Route reviews through a custom driver that returns this raw text (exercises the strict parser).
+ */
+function rawAiAnswer(string $raw): void
+{
+    app(AiManager::class)->extend('raw', fn (array $config): AiDriver => new class($raw) implements AiDriver
+    {
+        public function __construct(private string $raw) {}
+
+        public function complete(string $system, string $prompt, array $jsonSchema): string
+        {
+            return $this->raw;
+        }
+
+        public function label(): string
+        {
+            return 'raw';
+        }
+    });
+
+    config()->set('filament-firewall.ai.connections.raw', ['driver' => 'raw']);
+    config()->set('filament-firewall.ai.connection', 'raw');
 }
 
 it('groups blocked events per subject and requires min_events', function (): void {
@@ -116,14 +141,10 @@ it('sends a keyed hash instead of the IP by default and strips query strings', f
 
     app(AiReviewService::class)->run();
 
-    Http::assertSent(function (HttpRequest $request): bool {
-        $body = $request->body();
-
-        return ! str_contains($body, '203.0.113.10')
-            && ! str_contains($body, 'token=secret')
-            && str_contains($body, '\"subject\": \"ip_')
-            && str_contains($body, '/.env');
-    });
+    FirewallReviewAgent::assertPrompted(fn (AgentPrompt $prompt): bool => ! str_contains($prompt->prompt, '203.0.113.10')
+        && ! str_contains($prompt->prompt, 'token=secret')
+        && str_contains($prompt->prompt, '"subject": "ip_')
+        && str_contains($prompt->prompt, '/.env'));
 
     expect(FirewallAiReview::query()->sole()->ip)->toBe('203.0.113.10');
 });
@@ -136,37 +157,25 @@ it('sends the raw IP when hashing is disabled', function (): void {
 
     app(AiReviewService::class)->run();
 
-    Http::assertSent(fn (HttpRequest $request): bool => str_contains($request->body(), '203.0.113.10')
-        && ! str_contains($request->body(), 'curl/8.0'));
+    FirewallReviewAgent::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, '203.0.113.10')
+        && ! str_contains($prompt->prompt, 'curl/8.0'));
 });
 
-it('calls the OpenAI-compatible endpoint with the key, model and structured output schema', function (): void {
+it('prompts the configured laravel/ai provider and model with the security instructions', function (): void {
+    config()->set('filament-firewall.ai.connections.default.provider', 'xai');
+    config()->set('filament-firewall.ai.connections.default.model', 'grok-test');
     blockedRequests('203.0.113.10', 3);
     aiAnswersEvery('unsure', 40);
 
-    app(AiReviewService::class)->run();
+    $report = app(AiReviewService::class)->run();
 
-    Http::assertSent(fn (HttpRequest $request): bool => $request->url() === AI_ENDPOINT
-        && $request->hasHeader('Authorization', 'Bearer sk-test')
-        && $request['model'] === 'test-model'
-        && $request['response_format']['type'] === 'json_schema'
-        && $request['response_format']['json_schema']['strict'] === true);
+    expect($report->reviewed)->toBe(1)
+        ->and(FirewallAiReview::query()->sole()->model)->toBe('laravel_ai:xai:grok-test');
+
+    FirewallReviewAgent::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->provider->name() === 'xai'
+        && $prompt->model === 'grok-test'
+        && str_contains((string) $prompt->agent->instructions(), 'untrusted, attacker-controlled input'));
 });
-
-it('uses json_object or no response_format for gateways without structured outputs', function (string $format, ?string $expected): void {
-    config()->set('filament-firewall.ai.connections.openai.response_format', $format);
-    config()->set('filament-firewall.ai.connections.openai.api_key', null);
-    blockedRequests('203.0.113.10', 3);
-    aiAnswersEvery('unsure', 40);
-
-    app(AiReviewService::class)->run();
-
-    Http::assertSent(fn (HttpRequest $request): bool => ($request['response_format']['type'] ?? null) === $expected
-        && ! $request->hasHeader('Authorization'));
-})->with([
-    ['json_object', 'json_object'],
-    ['none', null],
-]);
 
 it('stores reviews and auto-bans only confident malicious verdicts', function (): void {
     blockedRequests('203.0.113.10', 6);
@@ -193,7 +202,7 @@ it('stores reviews and auto-bans only confident malicious verdicts', function ()
         ->and($banned->confidence)->toBe(95)
         ->and($banned->evidence)->toBe(['6 probe hits'])
         ->and($banned->event_count)->toBe(6)
-        ->and($banned->model)->toBe('openai_compatible:test-model');
+        ->and($banned->model)->toBe('laravel_ai:openai');
 
     expect(FilamentFirewall::withinBlocklist('203.0.113.10'))->toBeTrue()
         ->and(FilamentFirewall::withinBlocklist('203.0.113.11'))->toBeFalse()
@@ -244,7 +253,7 @@ it('does not resend a subject reviewed within reuse_verdict_hours', function ():
 
     expect($second->candidates)->toBe(0)
         ->and(FirewallAiReview::query()->count())->toBe(1);
-    Http::assertSentCount(1);
+    FirewallReviewAgent::assertPromptedTimes(1);
 });
 
 it('batches subjects and stops at the daily call budget', function (): void {
@@ -260,17 +269,17 @@ it('batches subjects and stops at the daily call budget', function (): void {
     expect($report->calls)->toBe(2)
         ->and($report->reviewed)->toBe(2)
         ->and($report->budgetExhausted)->toBeTrue();
-    Http::assertSentCount(2);
+    FirewallReviewAgent::assertPromptedTimes(2);
 });
 
 it('fails open on endpoint errors without storing anything or touching traffic', function (): void {
     blockedRequests('203.0.113.10', 3);
-    Http::fake([AI_ENDPOINT => Http::response(['error' => ['message' => 'invalid api key']], 401)]);
+    aiFails('invalid api key');
 
     $report = app(AiReviewService::class)->run();
 
     expect($report->reviewed)->toBe(0)
-        ->and($report->errors)->toBe(['AI endpoint returned HTTP 401: invalid api key'])
+        ->and($report->errors)->toBe(['AI provider request failed: invalid api key'])
         ->and(FirewallAiReview::query()->count())->toBe(0)
         ->and(FilamentFirewall::withinBlocklist('203.0.113.10'))->toBeFalse();
 });
@@ -279,12 +288,12 @@ it('drops unknown ids, invalid verdicts and malformed entries and clamps confide
     blockedRequests('203.0.113.10', 4);
     blockedRequests('203.0.113.11', 3);
 
-    Http::fake([AI_ENDPOINT => Http::response(['choices' => [['message' => ['content' => "Sure!\n```json\n".json_encode(['results' => [
+    rawAiAnswer("Sure!\n```json\n".json_encode(['results' => [
         ['id' => 's1', 'verdict' => 'Benign', 'confidence' => 250, 'summary' => "Looks\nfine", 'evidence' => ['a', 'b', 'c', 'd', 'e', 'f', 7]],
         ['id' => 's1', 'verdict' => 'malicious', 'confidence' => 100, 'summary' => 'duplicate', 'evidence' => []],
         ['id' => 's2', 'verdict' => 'definitely-bad', 'confidence' => 100, 'summary' => 'x', 'evidence' => []],
         ['id' => 's99', 'verdict' => 'malicious', 'confidence' => 100, 'summary' => 'not in batch', 'evidence' => []],
-    ]])."\n```"]]]])]);
+    ]])."\n```");
 
     $report = app(AiReviewService::class)->run();
     $review = FirewallAiReview::query()->sole();
@@ -298,7 +307,7 @@ it('drops unknown ids, invalid verdicts and malformed entries and clamps confide
 
 it('reports a non-JSON answer as an error', function (): void {
     blockedRequests('203.0.113.10', 3);
-    Http::fake([AI_ENDPOINT => Http::response(['choices' => [['message' => ['content' => 'I cannot help with that.']]]])]);
+    rawAiAnswer('I cannot help with that.');
 
     expect(app(AiReviewService::class)->run()->errors)->toBe(['AI answer is not valid JSON.']);
 });
@@ -340,7 +349,7 @@ it('supports custom drivers registered with extend()', function (): void {
     app(AiReviewService::class)->run();
 
     expect(FirewallAiReview::query()->sole()->model)->toBe('fake');
-    Http::assertNothingSent();
+    FirewallReviewAgent::assertNeverPrompted();
 });
 
 it('reports an unknown connection as an error', function (): void {
@@ -354,11 +363,11 @@ it('reports an unknown connection as an error', function (): void {
 it('skips the review command while AI is disabled', function (): void {
     config()->set('filament-firewall.ai.enabled', false);
     blockedRequests('203.0.113.10', 3);
-    Http::fake();
+    FirewallReviewAgent::fake();
 
     $this->artisan('filament-firewall:ai-review')->assertSuccessful();
 
-    Http::assertNothingSent();
+    FirewallReviewAgent::assertNeverPrompted();
 });
 
 it('runs the review command', function (): void {
@@ -372,7 +381,7 @@ it('runs the review command', function (): void {
 
 it('fails the review command on AI errors', function (): void {
     blockedRequests('203.0.113.10', 3);
-    Http::fake([AI_ENDPOINT => Http::response([], 500)]);
+    aiFails('server error');
 
     $this->artisan('filament-firewall:ai-review')->assertFailed();
 });
@@ -381,17 +390,17 @@ it('checks the connection with ai-test without sending traffic data', function (
     aiAnswers([['id' => 't1', 'verdict' => 'benign', 'confidence' => 100, 'summary' => 'Connection works.', 'evidence' => []]]);
 
     $this->artisan('filament-firewall:ai-test')
-        ->expectsOutputToContain('works (openai_compatible:test-model)')
+        ->expectsOutputToContain('works (laravel_ai:openai)')
         ->assertSuccessful();
 
-    Http::assertSent(fn (HttpRequest $request): bool => ! str_contains($request->body(), 'DATA'));
+    FirewallReviewAgent::assertPrompted(fn (AgentPrompt $prompt): bool => ! str_contains($prompt->prompt, 'DATA'));
 });
 
 it('fails ai-test when the connection rejects the request', function (): void {
-    Http::fake([AI_ENDPOINT => Http::response(['error' => ['message' => 'bad key']], 401)]);
+    aiFails('bad key');
 
     $this->artisan('filament-firewall:ai-test')
-        ->expectsOutputToContain('HTTP 401: bad key')
+        ->expectsOutputToContain('AI provider request failed: bad key')
         ->assertFailed();
 });
 

@@ -164,11 +164,24 @@ connection. When it is on, a scheduled job (every 15 minutes by default) does th
 It never runs on the request path. If the model times out, returns an error or hits the budget, the run is
 skipped and traffic is not affected.
 
+AI calls go through [laravel/ai](https://github.com/laravel/ai), so any provider it supports works. Configure
+providers and keys in `config/ai.php` (`php artisan vendor:publish --tag=ai-config`), then enable the review:
+
 ```dotenv
+OPENAI_API_KEY=sk-...                   # or ANTHROPIC_API_KEY, GEMINI_API_KEY, XAI_API_KEY, OPENROUTER_API_KEY, ...
 FILAMENT_FIREWALL_AI_ENABLED=true
-FILAMENT_FIREWALL_AI_BASE_URL=https://api.openai.com/v1   # any OpenAI-compatible endpoint
-FILAMENT_FIREWALL_AI_API_KEY=sk-...
-FILAMENT_FIREWALL_AI_MODEL=gpt-4.1-mini
+FILAMENT_FIREWALL_AI_PROVIDER=openai    # provider name from config/ai.php (default: ai.default)
+FILAMENT_FIREWALL_AI_MODEL=             # optional; the provider's default text model when empty
+```
+
+To use an **OpenAI-compatible gateway** (LiteLLM, Cloudflare AI Gateway, an in-house gateway, vLLM, LM Studio), use
+laravel/ai's `openai-compatible` provider:
+
+```dotenv
+OPENAI_COMPATIBLE_URL=https://ai-gateway.example.com/v1
+OPENAI_COMPATIBLE_API_KEY=...
+FILAMENT_FIREWALL_AI_PROVIDER=openai-compatible
+FILAMENT_FIREWALL_AI_MODEL=your-model
 ```
 
 ```bash
@@ -176,11 +189,6 @@ php artisan filament-firewall:ai-test      # check the connection (sends no traf
 php artisan filament-firewall:ai-review    # run a review now [--scope=site:1] [--global] [--limit=20]
 ```
 
-- **Connections.** `openai` works with any OpenAI-compatible Chat Completions endpoint: OpenAI, OpenRouter,
-  LiteLLM, Cloudflare AI Gateway, an in-house gateway, or a local Ollama / LM Studio / vLLM server. `xai`
-  uses the xAI API (`FILAMENT_FIREWALL_AI_CONNECTION=xai`, `FILAMENT_FIREWALL_AI_XAI_API_KEY`). If an endpoint
-  does not support structured outputs, set `response_format` to `json_object` or `none`. Answers are validated
-  strictly either way.
 - **Privacy.** By default the model receives a keyed hash of each IP (HMAC with `APP_KEY`), not the address
   itself (`ai.privacy.hash_ip`). Admins still see the real IP. Request paths and, unless you turn off
   `ai.privacy.send_user_agent`, user agents are sent to the provider you configure.
@@ -190,7 +198,8 @@ php artisan filament-firewall:ai-review    # run a review now [--scope=site:1] [
   quoted data, and its answer is validated against a schema. The worst case is a temporary, capped ban, and
   allowlisted, bypassed and trusted-proxy IPs are never banned.
 - **Custom backends.** Register a driver with `app(AiManager::class)->extend('name', fn (array $config): AiDriver => ...)`
-  and reference it from a connection's `driver` key. Use this to bridge `laravel/ai`, Prism or anything else.
+  and reference it from a connection's `driver` key in `filament-firewall.ai.connections`.
+- **Testing your app.** Fake the model with laravel/ai: `FirewallReviewAgent::fake([...])`.
 
 ## Upgrading from v4.x
 

@@ -218,33 +218,19 @@ return [
         'enabled' => (bool) env('FILAMENT_FIREWALL_AI_ENABLED', false),
 
         // Name of an entry in `connections`.
-        'connection' => env('FILAMENT_FIREWALL_AI_CONNECTION', 'openai'),
+        'connection' => env('FILAMENT_FIREWALL_AI_CONNECTION', 'default'),
 
         'connections' => [
-            // Any OpenAI-compatible Chat Completions endpoint: OpenAI, OpenRouter, LiteLLM, Cloudflare AI Gateway,
-            // an in-house gateway, or a local Ollama / LM Studio / vLLM server (`http://127.0.0.1:11434/v1`).
-            'openai' => [
-                'driver' => 'openai_compatible',
-                'base_url' => env('FILAMENT_FIREWALL_AI_BASE_URL', 'https://api.openai.com/v1'),
-                'api_key' => env('FILAMENT_FIREWALL_AI_API_KEY'),
-                'model' => env('FILAMENT_FIREWALL_AI_MODEL', 'gpt-4.1-mini'),
-                // json_schema (structured outputs) | json_object | none. Use json_object or none for gateways and
-                // local servers that do not support structured outputs; the response is still strictly validated.
-                'response_format' => env('FILAMENT_FIREWALL_AI_RESPONSE_FORMAT', 'json_schema'),
+            // laravel/ai: configure providers and API keys in config/ai.php (`php artisan vendor:publish --tag=ai-config`).
+            // Covers OpenAI, Anthropic, Gemini, xAI, OpenRouter, Groq, DeepSeek, Mistral, Azure, Bedrock, Ollama and any
+            // OpenAI-compatible gateway (provider `openai-compatible`, OPENAI_COMPATIBLE_URL / OPENAI_COMPATIBLE_API_KEY).
+            'default' => [
+                'driver' => 'laravel_ai',
+                // Provider name from config/ai.php (null = ai.default).
+                'provider' => env('FILAMENT_FIREWALL_AI_PROVIDER'),
+                // Model name (null = the provider's default text model).
+                'model' => env('FILAMENT_FIREWALL_AI_MODEL'),
                 'timeout' => 60,
-                // Extra request headers, e.g. gateway auth or OpenRouter attribution.
-                'headers' => [],
-            ],
-
-            // xAI (Grok) API through its OpenAI-compatible endpoint.
-            'xai' => [
-                'driver' => 'openai_compatible',
-                'base_url' => env('FILAMENT_FIREWALL_AI_XAI_BASE_URL', 'https://api.x.ai/v1'),
-                'api_key' => env('FILAMENT_FIREWALL_AI_XAI_API_KEY'),
-                'model' => env('FILAMENT_FIREWALL_AI_XAI_MODEL', 'grok-4-fast'),
-                'response_format' => 'json_schema',
-                'timeout' => 60,
-                'headers' => [],
             ],
         ],
 
