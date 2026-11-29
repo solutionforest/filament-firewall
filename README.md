@@ -21,6 +21,8 @@ Rebuilt from the ground up in **v5.0** with zero third-party firewall dependenci
 - **Multi-panel & multi-tenant native:** Independent per-panel resource toggles, per-panel Gate/closure authorization (`authorizeViewUsing` / `authorizeManageUsing`), custom auth guards, and optional tenant/site scoping (`scopeUsing` + `FilamentFirewall::resolveScopeUsing`).
 - **Pairs with [`solution-forest/filament-loginguard`](https://github.com/solutionforest/filament-loginguard):** Optionally auto-bans IPs at the firewall layer when `LoginLockedOut` fires.
 
+- **Experimental, optional AI review:** AI-scored triage of blocked traffic with an admin review queue, optional temporary auto-bans, and visitor unblock appeals. Uses [laravel/ai](https://github.com/laravel/ai) or a logged-in local CLI. Off by default and can be switched with a Laravel Pennant flag ([details](#optional-ai-review-experimental)).
+
 **[Project site](https://solutionforest.github.io/filament-firewall/)** · **[Changelog](CHANGELOG.md)**
 
 ## Version compatibility
@@ -148,7 +150,50 @@ php artisan filament-firewall:ai-review [--scope=site:1] [--limit=20]   # option
 php artisan filament-firewall:ai-test
 ```
 
-## Optional AI review
+## Optional AI review (experimental)
+
+> [!WARNING]
+> **The AI review is an experimental feature.** Its configuration, database table, prompts and behaviour may
+> change in minor releases until it is marked stable. It is **off by default**, AI verdicts are judgment calls
+> rather than proof, and it never runs on the request path. Try it on a staging site first.
+
+### Turning it on and off
+
+The master switch is `FILAMENT_FIREWALL_AI_ENABLED`. To switch the feature at runtime without a deploy (for
+example, per environment or during an incident), add a [Laravel Pennant](https://laravel.com/docs/pennant)
+feature flag:
+
+```bash
+composer require laravel/pennant
+```
+
+```dotenv
+FILAMENT_FIREWALL_AI_ENABLED=true
+FILAMENT_FIREWALL_AI_FEATURE=filament-firewall-ai
+```
+
+```php
+use Laravel\Pennant\Feature;
+
+// AppServiceProvider::boot(): off until you activate it.
+Feature::define('filament-firewall-ai', fn (): bool => false);
+
+// Turn it on or off (tinker, a command, or an admin action). The flag uses Pennant's global (null) scope, so
+// it applies to web requests, the scheduler and queues alike.
+Feature::for(null)->activate('filament-firewall-ai');
+Feature::for(null)->deactivate('filament-firewall-ai');
+```
+
+- AI is on only when `FILAMENT_FIREWALL_AI_ENABLED=true` **and** the Pennant feature is active.
+  `FILAMENT_FIREWALL_AI_ENABLED=false` always wins.
+- When it is off, nothing is scheduled, the AI Review page and *Ask AI* are hidden, and blocked visitors see no
+  appeal link. Existing reviews and AI bans stay in place until they expire or an admin lifts them.
+- The result is cached for `ai.feature_cache_seconds` (30s) so the firewall's request path never queries
+  Pennant storage. Call `app(\SolutionForest\FilamentFirewall\Ai\AiManager::class)->forgetFeatureCache()` after
+  toggling to apply the change immediately.
+- If `FILAMENT_FIREWALL_AI_FEATURE` is set but Pennant is not installed, AI stays off.
+
+### How it works
 
 The firewall can ask an AI model to triage blocked traffic. It is **off** until you enable it and configure a
 connection. When it is on, a scheduled job (every 15 minutes by default) does the following:
@@ -188,6 +233,37 @@ FILAMENT_FIREWALL_AI_MODEL=your-model
 php artisan filament-firewall:ai-test      # check the connection (sends no traffic data)
 php artisan filament-firewall:ai-review    # run a review now [--scope=site:1] [--global] [--limit=20]
 ```
+
+### Local subscription login (CLI driver, experimental)
+
+Instead of an API key, reviews can run through a coding-agent CLI that is already installed and **logged in with
+your subscription** on the server:
+
+```dotenv
+FILAMENT_FIREWALL_AI_CONNECTION=cli
+FILAMENT_FIREWALL_AI_CLI=claude          # claude | codex | cursor | opencode | pi | grok
+FILAMENT_FIREWALL_AI_CLI_MODEL=          # optional, passed with the CLI's model flag
+```
+
+| Preset | Log in once with | Runs |
+| --- | --- | --- |
+| `claude` | `claude login` (Claude Code) | `claude --print --output-format json --tools "" --json-schema …` (prompt on stdin) |
+| `codex` | `codex login` (Codex CLI) | `codex exec --sandbox read-only --output-schema … --output-last-message … -` |
+| `cursor` | `cursor-agent login` | `cursor-agent --print --output-format json --mode ask --trust …` |
+| `opencode` | `opencode auth login` (any provider, incl. xAI Grok OAuth) | `opencode run --pure --agent plan …` |
+| `pi` | `pi`, then `/login` | `pi --print --no-tools --no-session --no-context-files …` |
+| `grok` | `grok login` (xAI Grok Build, beta) | `grok exec …` (headless flags may change; override `command` if needed) |
+
+- Each call runs in a fresh, empty temporary directory, with tools disabled or read-only where the CLI supports
+  it, and one call at a time. The driver only runs the binary and never reads the CLI's stored credentials.
+- The CLI must be logged in for **the OS user that runs it**: the scheduler user for `ai-review`, and the PHP-FPM
+  user for *Ask AI* and appeal scoring. It doesn't work on serverless hosts such as Laravel Cloud or Vapor.
+- Calls are slower than an API (from a few seconds to about 90s for Cursor). `timeout` defaults to 180 seconds.
+- To use another CLI or different flags, set `filament-firewall.ai.connections.cli.command` to a list of arguments.
+  It supports `{prompt}`, `{schema}`, `{schema_file}`, `{output_file}` and `{model}` placeholders, and the prompt
+  goes on stdin when there's no `{prompt}`.
+- Subscriptions are meant for personal use. Check that your plan's terms allow automated server use, and prefer
+  an API key or gateway for production.
 
 - **Privacy.** By default the model receives a keyed hash of each IP (HMAC with `APP_KEY`), not the address
   itself (`ai.privacy.hash_ip`). Admins still see the real IP. Request paths and, unless you turn off

@@ -6,6 +6,7 @@ namespace SolutionForest\FilamentFirewall\Support;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\URL;
+use SolutionForest\FilamentFirewall\Ai\AiManager;
 use SolutionForest\FilamentFirewall\Data\FirewallDecision;
 use SolutionForest\FilamentFirewall\Services\AutoBanService;
 use Symfony\Component\Routing\Exception\RouteNotFoundException;
@@ -20,8 +21,8 @@ final class AppealLink
 
     public static function enabled(): bool
     {
-        return (bool) config('filament-firewall.ai.enabled', false)
-            && (bool) config('filament-firewall.ai.appeals.enabled', true);
+        return (bool) config('filament-firewall.ai.appeals.enabled', true)
+            && app(AiManager::class)->enabled();
     }
 
     public static function path(): string
@@ -36,13 +37,13 @@ final class AppealLink
      */
     public static function forBlockedRequest(Request $request, FirewallDecision $decision): ?string
     {
-        if (! self::enabled() || $decision->allowed || $decision->statusCode !== 403 || ! $request->isMethod('GET')) {
+        if ($decision->allowed || $decision->statusCode !== 403 || ! $request->isMethod('GET')) {
             return null;
         }
 
         $reasons = config('filament-firewall.ai.appeals.reasons', ['deny_rule', 'auto_ban']);
 
-        if (! is_array($reasons) || ! in_array($decision->reason, $reasons, true)) {
+        if (! is_array($reasons) || ! in_array($decision->reason, $reasons, true) || ! self::enabled()) {
             return null;
         }
 

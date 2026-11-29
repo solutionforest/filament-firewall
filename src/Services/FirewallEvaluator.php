@@ -205,7 +205,7 @@ final class FirewallEvaluator
     {
         return $this->pathMatchesConfig($request, 'filament-firewall.bypass.paths')
             // Blocked visitors must be able to reach the (signed, rate-limited) unblock appeal form.
-            || (AppealLink::enabled() && ltrim(strtolower(rawurldecode($request->getPathInfo())), '/') === AppealLink::path());
+            || (ltrim(strtolower(rawurldecode($request->getPathInfo())), '/') === AppealLink::path() && AppealLink::enabled());
     }
 
     /**

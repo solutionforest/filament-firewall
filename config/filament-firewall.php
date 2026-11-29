@@ -218,6 +218,13 @@ return [
     'ai' => [
         'enabled' => (bool) env('FILAMENT_FIREWALL_AI_ENABLED', false),
 
+        // Optional Laravel Pennant feature (requires laravel/pennant). When set, AI also needs this feature to be
+        // active for the global (null) scope, so it can be switched on and off at runtime without a deploy:
+        // Feature::for(null)->activate('filament-firewall-ai') / ->deactivate('filament-firewall-ai').
+        'feature' => env('FILAMENT_FIREWALL_AI_FEATURE'),
+        // How long the Pennant result is cached (keeps Pennant storage off the request path). 0 = no cache.
+        'feature_cache_seconds' => 30,
+
         // Name of an entry in `connections`.
         'connection' => env('FILAMENT_FIREWALL_AI_CONNECTION', 'default'),
 
@@ -232,6 +239,21 @@ return [
                 // Model name (null = the provider's default text model).
                 'model' => env('FILAMENT_FIREWALL_AI_MODEL'),
                 'timeout' => 60,
+            ],
+
+            // Local subscription login (experimental): runs a coding-agent CLI that is installed and logged in for
+            // the OS user running the scheduler / queue (`claude login`, `codex login`, `cursor-agent login`,
+            // `opencode auth login`, pi `/login`, `grok login`). No API key needed. Presets: claude, codex, cursor,
+            // opencode, pi, grok. Override `command` (list of arguments) if your CLI version needs other flags.
+            // Not for serverless hosts. Check that your subscription's terms allow automated use.
+            'cli' => [
+                'driver' => 'cli',
+                'preset' => env('FILAMENT_FIREWALL_AI_CLI', 'claude'),
+                // Optional model name passed with the preset's model flag.
+                'model' => env('FILAMENT_FIREWALL_AI_CLI_MODEL'),
+                'timeout' => 180,
+                // Extra environment variables for the CLI process (e.g. a custom HOME or PATH).
+                'env' => [],
             ],
         ],
 
