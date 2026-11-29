@@ -16,6 +16,7 @@ final readonly class AiReviewReport
         public int $candidates = 0,
         public int $reviewed = 0,
         public int $autoBanned = 0,
+        public int $awaitingApproval = 0,
         public int $calls = 0,
         public bool $budgetExhausted = false,
         public array $errors = [],

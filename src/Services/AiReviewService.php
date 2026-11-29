@@ -61,6 +61,7 @@ final readonly class AiReviewService
             candidates: $traffic->candidates + $appeals->candidates,
             reviewed: $traffic->reviewed + $appeals->reviewed,
             autoBanned: $traffic->autoBanned,
+            awaitingApproval: $traffic->awaitingApproval,
             calls: $traffic->calls + $appeals->calls,
             budgetExhausted: $traffic->budgetExhausted || $appeals->budgetExhausted,
             errors: array_values(array_unique([...$appeals->errors, ...$traffic->errors])),
@@ -304,6 +305,7 @@ final readonly class AiReviewService
         $batchSize = max(1, $this->configInt('review.batch_size', 20));
         $reviewed = 0;
         $autoBanned = 0;
+        $awaitingApproval = 0;
         $calls = 0;
         $budgetExhausted = false;
         $errors = [];
@@ -333,9 +335,11 @@ final readonly class AiReviewService
                 $review = $this->persist($byId[$result->id], $result, $panel->label());
                 $reviewed++;
 
-                if ($this->autoBanIfConfident($review, $result)) {
-                    $autoBanned++;
-                }
+                match ($this->applyBanPolicy($review, $result)) {
+                    AiReviewStatus::AutoBanned => $autoBanned++,
+                    AiReviewStatus::AwaitingApproval => $awaitingApproval++,
+                    default => null,
+                };
             }
 
             if ($answer->errors !== []) {
@@ -358,6 +362,7 @@ final readonly class AiReviewService
             candidates: count($candidates),
             reviewed: $reviewed,
             autoBanned: $autoBanned,
+            awaitingApproval: $awaitingApproval,
             calls: $calls,
             budgetExhausted: $budgetExhausted,
             errors: $errors,
@@ -551,16 +556,31 @@ final readonly class AiReviewService
         ]);
     }
 
-    private function autoBanIfConfident(FirewallAiReview $review, AiVerdictResult $result): bool
+    /**
+     * Apply the auto-ban policy to a confident (and, with consensus, agreed) malicious verdict:
+     * `auto` bans now (an admin can confirm or unblock), `approve` only queues the ban for an admin.
+     *
+     * @return AiReviewStatus|null The new status, or null when the verdict does not qualify.
+     */
+    private function applyBanPolicy(FirewallAiReview $review, AiVerdictResult $result): ?AiReviewStatus
     {
         if (! (bool) config('filament-firewall.ai.auto_ban.enabled', true)
             || ! $result->quorum
             || $result->verdict !== AiVerdict::Malicious
             || $result->confidence < max(1, $this->configInt('auto_ban.min_confidence', 90))
             || $this->isProtected($review->ip, $review->scope)
-            || ! $this->consumeDailyCounter('bans', $this->configInt('auto_ban.max_per_day', 200))
         ) {
-            return false;
+            return null;
+        }
+
+        if (self::banMode() === 'approve') {
+            $review->forceFill(['status' => AiReviewStatus::AwaitingApproval])->save();
+
+            return AiReviewStatus::AwaitingApproval;
+        }
+
+        if (! $this->consumeDailyCounter('bans', $this->configInt('auto_ban.max_per_day', 200))) {
+            return null;
         }
 
         $this->firewall->ban(
@@ -575,7 +595,15 @@ final readonly class AiReviewService
 
         $review->forceFill(['status' => AiReviewStatus::AutoBanned])->save();
 
-        return true;
+        return AiReviewStatus::AutoBanned;
+    }
+
+    /**
+     * `auto` (AI bans right away; humans confirm or unblock) or `approve` (AI recommends; a human must approve).
+     */
+    public static function banMode(): string
+    {
+        return config('filament-firewall.ai.auto_ban.mode', 'auto') === 'approve' ? 'approve' : 'auto';
     }
 
     private function consumeBudget(): bool

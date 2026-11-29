@@ -85,7 +85,7 @@ it('lists pending reviews with the AI score badge and a pending count badge', fu
 it('bans the subject with a manual deny rule', function (): void {
     $review = aiReview();
 
-    livewire(ListFirewallAiReviews::class)->callTableAction('ban', $review);
+    livewire(ListFirewallAiReviews::class)->callTableAction('ban', $review, data: ['duration' => 'permanent']);
 
     expect($review->refresh()->status)->toBe(AiReviewStatus::Banned)
         ->and($review->reviewed_by)->toBe(auth()->id())
@@ -96,7 +96,7 @@ it('bans the subject with a manual deny rule', function (): void {
 it('bans an IPv6 subject as its whole network', function (): void {
     $review = aiReview(['subject' => '2001:db8:1:2::/64', 'ip' => '2001:db8:1:2::5']);
 
-    livewire(ListFirewallAiReviews::class)->callTableAction('ban', $review);
+    livewire(ListFirewallAiReviews::class)->callTableAction('ban', $review, data: ['duration' => 'permanent']);
 
     $rule = FirewallRule::query()->sole();
     expect($rule->ip)->toBe('2001:db8:1:2::')
@@ -153,7 +153,7 @@ it('bans selected reviews in bulk', function (): void {
     $first = aiReview();
     $second = aiReview(['subject' => '203.0.113.11', 'ip' => '203.0.113.11']);
 
-    livewire(ListFirewallAiReviews::class)->callTableBulkAction('banSelected', [$first, $second]);
+    livewire(ListFirewallAiReviews::class)->callTableBulkAction('banSelected', [$first, $second], data: ['duration' => 'permanent']);
 
     expect(FirewallRule::query()->count())->toBe(2)
         ->and($first->refresh()->status)->toBe(AiReviewStatus::Banned)

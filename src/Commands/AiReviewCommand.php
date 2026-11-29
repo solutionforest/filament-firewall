@@ -46,10 +46,11 @@ final class AiReviewCommand extends Command
         }
 
         $this->components->info(sprintf(
-            'AI review: %d candidate(s), %d reviewed, %d auto-banned, %d model call(s).',
+            'AI review: %d candidate(s), %d reviewed, %d auto-banned, %d awaiting ban approval, %d model call(s).',
             $report->candidates,
             $report->reviewed,
             $report->autoBanned,
+            $report->awaitingApproval,
             $report->calls,
         ));
 

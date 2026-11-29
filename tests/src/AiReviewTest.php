@@ -375,7 +375,7 @@ it('runs the review command', function (): void {
     aiAnswersEvery('unsure', 40);
 
     $this->artisan('filament-firewall:ai-review')
-        ->expectsOutputToContain('1 candidate(s), 1 reviewed, 0 auto-banned, 1 model call(s)')
+        ->expectsOutputToContain('1 candidate(s), 1 reviewed, 0 auto-banned, 0 awaiting ban approval, 1 model call(s)')
         ->assertSuccessful();
 });
 
