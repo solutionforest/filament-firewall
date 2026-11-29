@@ -11,6 +11,9 @@ return [
     'events' => [
         'navigation_label' => 'Blocked Requests',
     ],
+    'ai_reviews' => [
+        'navigation_label' => 'AI Review',
+    ],
     'form' => [
         'field' => [
             'ip' => 'IP Address (IPv4 or IPv6)',

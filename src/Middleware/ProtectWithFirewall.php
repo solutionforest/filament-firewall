@@ -10,6 +10,7 @@ use Illuminate\Http\Response as LaravelResponse;
 use SolutionForest\FilamentFirewall\Data\FirewallDecision;
 use SolutionForest\FilamentFirewall\Enums\FirewallMode;
 use SolutionForest\FilamentFirewall\FilamentFirewall;
+use SolutionForest\FilamentFirewall\Support\AppealLink;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -35,6 +36,12 @@ class ProtectWithFirewall
                 429 => 'Too Many Requests',
                 default => 'Forbidden',
             };
+
+            $appealUrl = AppealLink::forBlockedRequest($request, $decision);
+
+            if ($appealUrl !== null) {
+                $message .= "\n\nIf you think this is a mistake, you can ask for access here:\n".$appealUrl."\n";
+            }
 
             return new LaravelResponse($message, $decision->statusCode, [
                 'Content-Type' => 'text/plain; charset=UTF-8',
