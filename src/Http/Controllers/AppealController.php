@@ -98,7 +98,10 @@ final class AppealController
      */
     private function render(string $state, int $status = 200, array $data = []): Response
     {
-        return new Response(view('filament-firewall::appeal', [...$data, 'state' => $state])->render(), $status, [
+        // Rendered by path so it does not depend on the view namespace being resolvable (e.g. by static analysis).
+        $html = view()->file(dirname(__DIR__, 3).'/resources/views/appeal.blade.php', [...$data, 'state' => $state])->render();
+
+        return new Response($html, $status, [
             'Content-Type' => 'text/html; charset=UTF-8',
             'Cache-Control' => 'no-store, private',
             'X-Robots-Tag' => 'noindex, nofollow',
