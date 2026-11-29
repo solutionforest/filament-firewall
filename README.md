@@ -201,6 +201,36 @@ php artisan filament-firewall:ai-review    # run a review now [--scope=site:1] [
   and reference it from a connection's `driver` key in `filament-firewall.ai.connections`.
 - **Testing your app.** Fake the model with laravel/ai: `FirewallReviewAgent::fake([...])`.
 
+### AI Review page and Ask AI
+
+While AI is enabled, each panel gets an **AI Review** page next to *Blocked Requests*, with a badge counting
+pending reviews. Each row shows the AI verdict and confidence (for example `Malicious 92%`), the one-line summary,
+and the evidence behind it. Admins with manage permission can:
+
+- **Ban**: add a permanent manual Deny rule for the subject (the IPv4 address or the IPv6 `/64`).
+- **Allow / Approve**: add an Allow rule for the IP and lift any temporary ban on it, including AI bans.
+- **Dismiss / Reject**: close the review without changing any rules.
+
+Ban and dismiss also work as bulk actions. The self-lockout guard applies to every ban. *Blocked Requests* gets an
+**Ask AI** action that reviews one IP on demand: it looks back 24 hours and never auto-bans. To hide the page on a
+panel, use `FilamentFirewallPlugin::make()->aiReviewsResource(false)`.
+
+### Visitor unblock appeals
+
+When AI is enabled, a visitor blocked by a deny rule or a temporary ban (`ai.appeals.reasons`) sees a link in the
+403 response. It opens a small form at `/firewall/appeal` (`ai.appeals.path`) where they can explain what they were
+doing.
+
+- The link is signed, expires after `ai.appeals.link_ttl_minutes`, and only works from the IP (or IPv6 `/64`) it was
+  issued to. The form uses no session, cookies or CSRF token, and the path gets through the firewall on its own.
+- Each IP can send `ai.appeals.max_per_ip_per_day` appeals (default 1) and has at most one open appeal. A
+  honeypot field drops simple bots.
+- The AI scores each appeal (is this a real person who was blocked by mistake?) after the response is sent, and
+  the scheduled review catches anything missed. Appeals appear on the AI Review page with **Approve** and
+  **Reject**. **The AI never unblocks anyone.** Only an admin's Approve does.
+- Signed links need correct absolute URLs. Behind a proxy, configure `TrustProxies` (or `URL::forceScheme('https')`)
+  so the scheme and host match. Turn the feature off with `FILAMENT_FIREWALL_AI_APPEALS=false`.
+
 ## Upgrading from v4.x
 
 v5.0 is a standalone rewrite: `akaunting/laravel-firewall` is no longer used. Follow these steps in order.

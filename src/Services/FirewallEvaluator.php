@@ -15,6 +15,7 @@ use SolutionForest\FilamentFirewall\Data\FirewallDecision;
 use SolutionForest\FilamentFirewall\Enums\FirewallMode;
 use SolutionForest\FilamentFirewall\Events\FirewallBlocked;
 use SolutionForest\FilamentFirewall\Models\FirewallEvent;
+use SolutionForest\FilamentFirewall\Support\AppealLink;
 use SolutionForest\FilamentFirewall\Support\IpAddress;
 
 /**
@@ -202,7 +203,9 @@ final class FirewallEvaluator
 
     private function isBypassedPath(Request $request): bool
     {
-        return $this->pathMatchesConfig($request, 'filament-firewall.bypass.paths');
+        return $this->pathMatchesConfig($request, 'filament-firewall.bypass.paths')
+            // Blocked visitors must be able to reach the (signed, rate-limited) unblock appeal form.
+            || (AppealLink::enabled() && ltrim(strtolower(rawurldecode($request->getPathInfo())), '/') === AppealLink::path());
     }
 
     /**
@@ -250,7 +253,7 @@ final class FirewallEvaluator
 
         $this->recordEvent($request, $ip, $reason, $method, $path, $statusCode, $scope);
 
-        return FirewallDecision::block($reason, $statusCode);
+        return FirewallDecision::block($reason, $statusCode, $scope);
     }
 
     private function recordEvent(

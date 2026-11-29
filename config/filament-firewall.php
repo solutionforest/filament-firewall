@@ -190,6 +190,7 @@ return [
         'group' => 'Security',
         'rules_sort' => 90,
         'events_sort' => 91,
+        'ai_reviews_sort' => 92,
     ],
 
     /*
@@ -262,6 +263,21 @@ return [
         // Hard ceiling on model calls per day across all runs (0 = unlimited).
         'budget' => [
             'max_calls_per_day' => 200,
+        ],
+
+        // Visitor unblock appeals: blocked visitors (deny rule / temporary ban) get a signed link in the 403
+        // response to a small form. The AI scores each appeal; only an admin can approve (allow + unban) it.
+        'appeals' => [
+            'enabled' => (bool) env('FILAMENT_FIREWALL_AI_APPEALS', true),
+            // Route path of the appeal form (bypasses the firewall; no session or cookies are used).
+            'path' => 'firewall/appeal',
+            // Block reasons whose 403 response includes the appeal link.
+            'reasons' => ['deny_rule', 'auto_ban'],
+            'link_ttl_minutes' => 60,
+            'max_per_ip_per_day' => 1,
+            'message_max_length' => 1000,
+            // Stop accepting appeals while this many are waiting for a decision (0 = unlimited).
+            'max_pending' => 500,
         ],
 
         'privacy' => [

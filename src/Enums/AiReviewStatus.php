@@ -21,6 +21,9 @@ enum AiReviewStatus: string
     /** An admin dismissed the review without acting. */
     case Dismissed = 'dismissed';
 
+    /** An admin rejected a visitor's unblock appeal (the subject stays blocked). */
+    case Rejected = 'rejected';
+
     public function label(): string
     {
         return match ($this) {
@@ -29,6 +32,17 @@ enum AiReviewStatus: string
             self::Banned => 'Banned',
             self::Allowed => 'Allowed',
             self::Dismissed => 'Dismissed',
+            self::Rejected => 'Rejected',
+        };
+    }
+
+    public function color(): string
+    {
+        return match ($this) {
+            self::Pending => 'warning',
+            self::AutoBanned, self::Banned => 'danger',
+            self::Allowed => 'success',
+            self::Dismissed, self::Rejected => 'gray',
         };
     }
 }

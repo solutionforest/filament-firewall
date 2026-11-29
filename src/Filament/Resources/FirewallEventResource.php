@@ -14,12 +14,15 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use SolutionForest\FilamentFirewall\Ai\AiException;
+use SolutionForest\FilamentFirewall\Ai\AiManager;
 use SolutionForest\FilamentFirewall\Enums\RuleAction;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallEventResource\Pages\ListFirewallEvents;
 use SolutionForest\FilamentFirewall\FilamentFirewall;
 use SolutionForest\FilamentFirewall\FilamentFirewallPlugin;
 use SolutionForest\FilamentFirewall\Models\FirewallEvent;
 use SolutionForest\FilamentFirewall\Models\FirewallRule;
+use SolutionForest\FilamentFirewall\Services\AiReviewService;
 use SolutionForest\FilamentFirewall\Support\AuthorizesFirewall;
 use UnitEnum;
 
@@ -140,6 +143,27 @@ class FirewallEventResource extends Resource
                     ]),
             ])
             ->recordActions([
+                Action::make('askAi')
+                    ->label('Ask AI')
+                    ->icon(Heroicon::OutlinedSparkles)
+                    ->color('info')
+                    ->visible(static fn (): bool => app(AiManager::class)->enabled() && AuthorizesFirewall::canManage())
+                    ->action(static function (FirewallEvent $record): void {
+                        try {
+                            $review = app(AiReviewService::class)->reviewSubject($record->ip, $record->scope);
+                        } catch (AiException $exception) {
+                            Notification::make()->danger()->title('AI review failed')->body($exception->getMessage())->send();
+
+                            return;
+                        }
+
+                        Notification::make()
+                            ->title(sprintf('AI: %s %d%%', $review->verdict->label(), $review->confidence))
+                            ->body($review->summary.' Saved to AI Review.')
+                            ->color($review->verdict->color())
+                            ->persistent()
+                            ->send();
+                    }),
                 Action::make('banIp')
                     ->label('Ban IP')
                     ->icon(Heroicon::OutlinedNoSymbol)

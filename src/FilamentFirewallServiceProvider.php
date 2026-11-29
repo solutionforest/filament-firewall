@@ -13,16 +13,19 @@ use SolutionForest\FilamentFirewall\Commands\AiReviewCommand;
 use SolutionForest\FilamentFirewall\Commands\AiTestCommand;
 use SolutionForest\FilamentFirewall\Commands\CleanupFirewallCommand;
 use SolutionForest\FilamentFirewall\Commands\UnbanIpCommand;
+use SolutionForest\FilamentFirewall\Http\Controllers\AppealController;
 use SolutionForest\FilamentFirewall\Listeners\HandleLoginLockedOut;
 use SolutionForest\FilamentFirewall\Middleware\AllowlistFirewall;
 use SolutionForest\FilamentFirewall\Middleware\ProtectWithFirewall;
 use SolutionForest\FilamentFirewall\Middleware\SecurityHeaders;
 use SolutionForest\FilamentFirewall\Middleware\WhitelistRangeMiddleware;
+use SolutionForest\FilamentFirewall\Services\AiReviewDecisions;
 use SolutionForest\FilamentFirewall\Services\AiReviewService;
 use SolutionForest\FilamentFirewall\Services\AutoBanService;
 use SolutionForest\FilamentFirewall\Services\FirewallEvaluator;
 use SolutionForest\FilamentFirewall\Services\ProbeDetector;
 use SolutionForest\FilamentFirewall\Services\RuleRepository;
+use SolutionForest\FilamentFirewall\Support\AppealLink;
 use Spatie\LaravelPackageTools\Commands\InstallCommand;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -35,6 +38,7 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
     {
         $package->name(static::$name)
             ->hasTranslations()
+            ->hasViews()
             ->hasConfigFile()
             ->hasMigrations([
                 'create_filament_firewall_rules_table',
@@ -70,6 +74,7 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
         $this->app->singleton(AiManager::class);
         $this->app->singleton(AiResponseParser::class);
         $this->app->singleton(AiReviewService::class);
+        $this->app->singleton(AiReviewDecisions::class);
     }
 
     public function packageBooted(): void
@@ -80,6 +85,12 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
         $router->aliasMiddleware('filament-firewall.allowlist', AllowlistFirewall::class);
         $router->aliasMiddleware('filament-firewall.whitelist', WhitelistRangeMiddleware::class);
         $router->aliasMiddleware('filament-firewall.headers', SecurityHeaders::class);
+
+        // Visitor unblock appeal form. Always registered (the controller 404s unless AI + appeals are enabled) and
+        // deliberately outside the `web` group: no session, cookies or CSRF token; a signed IP-bound link instead.
+        if (! $this->app->routesAreCached()) {
+            $router->match(['GET', 'POST'], AppealLink::path(), AppealController::class)->name(AppealLink::ROUTE);
+        }
 
         // Optional soft bridge to solution-forest/filament-loginguard (no hard Composer dependency).
         $loginLockedOutClass = 'SolutionForest\\FilamentLoginGuard\\Events\\LoginLockedOut';
