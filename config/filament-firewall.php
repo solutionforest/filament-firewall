@@ -289,8 +289,13 @@ return [
         ],
 
         'auto_ban' => [
-            // Temporarily ban subjects the model rates `malicious` with at least `min_confidence`.
+            // Act on subjects the model rates `malicious` with at least `min_confidence` (and, with consensus,
+            // enough agreeing models).
             'enabled' => (bool) env('FILAMENT_FIREWALL_AI_AUTO_BAN', true),
+            // Human in the loop:
+            // - auto:    ban right away (temporarily); an admin confirms the ban or unblocks it.
+            // - approve: nothing is blocked; the review waits for an admin to approve the ban.
+            'mode' => env('FILAMENT_FIREWALL_AI_BAN_MODE', 'auto'),
             'min_confidence' => 90,
             'duration_minutes' => 1440,
             // Safety cap on AI-issued bans per day (0 = unlimited).

@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace SolutionForest\FilamentFirewall\Filament\Resources;
 
 use BackedEnum;
+use Carbon\CarbonInterval;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\Select;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
@@ -99,7 +101,7 @@ class FirewallAiReviewResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        $pending = static::getEloquentQuery()->pending()->count();
+        $pending = static::getEloquentQuery()->needsReview()->count();
 
         return $pending > 0 ? (string) $pending : null;
     }
@@ -212,8 +214,10 @@ class FirewallAiReviewResource extends Resource
             ->defaultSort('id', 'desc')
             ->filters([
                 SelectFilter::make('status')
+                    ->multiple()
                     ->options(collect(AiReviewStatus::cases())->mapWithKeys(static fn (AiReviewStatus $status): array => [$status->value => $status->label()])->all())
-                    ->default(AiReviewStatus::Pending->value),
+                    // Human in the loop: by default show everything that still needs a decision.
+                    ->default(array_map(static fn (AiReviewStatus $status): string => $status->value, AiReviewStatus::needsReview())),
                 SelectFilter::make('verdict')
                     ->options(collect(AiVerdict::cases())->mapWithKeys(static fn (AiVerdict $verdict): array => [$verdict->value => $verdict->label()])->all()),
                 SelectFilter::make('kind')
@@ -225,14 +229,28 @@ class FirewallAiReviewResource extends Resource
             ])
             ->recordActions([
                 ViewAction::make()->label('Evidence'),
+                Action::make('confirm')
+                    ->label('Confirm ban')
+                    ->icon(Heroicon::OutlinedHandThumbUp)
+                    ->color('danger')
+                    ->tooltip('Agree with the AI: keep the temporary ban as it is.')
+                    ->visible(static fn (FirewallAiReview $record): bool => AuthorizesFirewall::canManage() && $record->status === AiReviewStatus::AutoBanned)
+                    ->action(static function (FirewallAiReview $record): void {
+                        app(AiReviewDecisions::class)->confirm($record, static::actorId());
+                        Notification::make()->success()->title("Confirmed the ban on {$record->subject}")->send();
+                    }),
                 Action::make('ban')
-                    ->label('Ban')
+                    ->label(static fn (FirewallAiReview $record): string => match ($record->status) {
+                        AiReviewStatus::AwaitingApproval => 'Approve ban',
+                        AiReviewStatus::AutoBanned => 'Change ban',
+                        default => 'Ban',
+                    })
                     ->icon(Heroicon::OutlinedNoSymbol)
                     ->color('danger')
-                    ->requiresConfirmation()
-                    ->modalDescription(static fn (FirewallAiReview $record): string => "Add a permanent Deny rule for {$record->subject}.")
+                    ->modalHeading(static fn (FirewallAiReview $record): string => "Ban {$record->subject}")
+                    ->schema([static::durationField()])
                     ->visible(static fn (FirewallAiReview $record): bool => AuthorizesFirewall::canManage() && $record->status !== AiReviewStatus::Banned)
-                    ->action(static function (FirewallAiReview $record): void {
+                    ->action(static function (FirewallAiReview $record, array $data): void {
                         $decisions = app(AiReviewDecisions::class);
 
                         if ($decisions->wouldLockOut($record)) {
@@ -241,37 +259,67 @@ class FirewallAiReviewResource extends Resource
                             return;
                         }
 
-                        $decisions->ban($record, static::actorId());
+                        $decisions->ban($record, static::actorId(), static::durationMinutes($data['duration'] ?? null));
                         Notification::make()->success()->title("Banned {$record->subject}")->send();
+                    }),
+                Action::make('unblock')
+                    ->label('Unblock')
+                    ->icon(Heroicon::OutlinedLockOpen)
+                    ->color('success')
+                    ->requiresConfirmation()
+                    ->modalDescription(static fn (FirewallAiReview $record): string => "Lift the ban on {$record->subject} without allowlisting it. It can be blocked again later.")
+                    ->visible(static fn (FirewallAiReview $record): bool => AuthorizesFirewall::canManage() && in_array($record->status, [AiReviewStatus::AutoBanned, AiReviewStatus::Banned], true))
+                    ->action(static function (FirewallAiReview $record): void {
+                        app(AiReviewDecisions::class)->unblock($record, static::actorId());
+                        Notification::make()->success()->title("Unblocked {$record->subject}")->send();
                     }),
                 Action::make('allow')
                     ->label(static fn (FirewallAiReview $record): string => $record->kind === FirewallAiReview::KIND_APPEAL ? 'Approve' : 'Allow')
                     ->icon(Heroicon::OutlinedCheckCircle)
                     ->color('success')
                     ->requiresConfirmation()
-                    ->modalDescription(static fn (FirewallAiReview $record): string => "Allowlist {$record->ip} and lift any temporary ban on it.")
+                    ->modalDescription(static fn (FirewallAiReview $record): string => "Allowlist {$record->ip} permanently and lift any ban on it.")
                     ->visible(static fn (FirewallAiReview $record): bool => AuthorizesFirewall::canManage() && $record->status !== AiReviewStatus::Allowed)
                     ->action(static function (FirewallAiReview $record): void {
                         app(AiReviewDecisions::class)->allow($record, static::actorId());
                         Notification::make()->success()->title("Allowed {$record->ip}")->send();
                     }),
                 Action::make('dismiss')
-                    ->label(static fn (FirewallAiReview $record): string => $record->kind === FirewallAiReview::KIND_APPEAL ? 'Reject' : 'Dismiss')
+                    ->label(static fn (FirewallAiReview $record): string => match (true) {
+                        $record->kind === FirewallAiReview::KIND_APPEAL => 'Reject',
+                        $record->status === AiReviewStatus::AwaitingApproval => 'Reject ban',
+                        default => 'Dismiss',
+                    })
                     ->icon(Heroicon::OutlinedXMark)
                     ->color('gray')
-                    ->visible(static fn (FirewallAiReview $record): bool => AuthorizesFirewall::canManage() && in_array($record->status, [AiReviewStatus::Pending, AiReviewStatus::AutoBanned], true))
+                    ->visible(static fn (FirewallAiReview $record): bool => AuthorizesFirewall::canManage() && in_array($record->status, [AiReviewStatus::Pending, AiReviewStatus::AwaitingApproval], true))
                     ->action(static function (FirewallAiReview $record): void {
                         app(AiReviewDecisions::class)->dismiss($record, static::actorId());
                     }),
             ])
             ->toolbarActions([
-                BulkAction::make('banSelected')
-                    ->label('Ban selected')
-                    ->icon(Heroicon::OutlinedNoSymbol)
+                BulkAction::make('confirmSelected')
+                    ->label('Confirm selected auto-bans')
+                    ->icon(Heroicon::OutlinedHandThumbUp)
                     ->color('danger')
-                    ->requiresConfirmation()
                     ->visible(static fn (): bool => AuthorizesFirewall::canManage())
                     ->action(static function (Collection $records): void {
+                        $decisions = app(AiReviewDecisions::class);
+
+                        foreach ($records as $record) {
+                            if ($record instanceof FirewallAiReview && $record->status === AiReviewStatus::AutoBanned) {
+                                $decisions->confirm($record, static::actorId());
+                            }
+                        }
+                    })
+                    ->deselectRecordsAfterCompletion(),
+                BulkAction::make('banSelected')
+                    ->label('Ban / approve selected')
+                    ->icon(Heroicon::OutlinedNoSymbol)
+                    ->color('danger')
+                    ->schema([static::durationField()])
+                    ->visible(static fn (): bool => AuthorizesFirewall::canManage())
+                    ->action(static function (Collection $records, array $data): void {
                         $decisions = app(AiReviewDecisions::class);
                         $skipped = 0;
 
@@ -286,7 +334,7 @@ class FirewallAiReviewResource extends Resource
                                 continue;
                             }
 
-                            $decisions->ban($record, static::actorId());
+                            $decisions->ban($record, static::actorId(), static::durationMinutes($data['duration'] ?? null));
                         }
 
                         if ($skipped > 0) {
@@ -336,6 +384,28 @@ class FirewallAiReviewResource extends Resource
         return [
             'index' => ListFirewallAiReviews::route('/'),
         ];
+    }
+
+    protected static function durationField(): Select
+    {
+        $aiMinutes = config('filament-firewall.ai.auto_ban.duration_minutes', 1440);
+        $aiMinutes = max(1, is_numeric($aiMinutes) ? (int) $aiMinutes : 1440);
+
+        return Select::make('duration')
+            ->label('Ban for')
+            ->options([
+                (string) $aiMinutes => sprintf('%s (AI default)', CarbonInterval::minutes($aiMinutes)->cascade()->forHumans()),
+                '10080' => '7 days',
+                '43200' => '30 days',
+                'permanent' => 'Permanent (manual Deny rule)',
+            ])
+            ->default((string) $aiMinutes)
+            ->required();
+    }
+
+    protected static function durationMinutes(mixed $value): ?int
+    {
+        return is_numeric($value) ? max(1, (int) $value) : null;
     }
 
     protected static function actorId(): ?int

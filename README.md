@@ -311,17 +311,36 @@ FILAMENT_FIREWALL_AI_CLI_MODEL=          # optional, passed with the CLI's model
   and reference it from a connection's `driver` key in `filament-firewall.ai.connections`.
 - **Testing your app.** Fake the model with laravel/ai: `FirewallReviewAgent::fake([...])`.
 
+### Human in the loop
+
+`ai.auto_ban.mode` (`FILAMENT_FIREWALL_AI_BAN_MODE`) decides what happens when the AI is confident that an IP is
+malicious (and, with consensus, enough models agree):
+
+| Mode | What the AI does | What a human does |
+| --- | --- | --- |
+| `auto` (default) | Bans **temporarily** right away (`auto_ban.duration_minutes`, capped per day). | **Confirm ban** to agree, **Change ban** to make it longer or permanent, or **Unblock** / **Allow** to undo it. |
+| `approve` | Blocks **nothing**. The review is marked *Awaiting ban approval*. | **Approve ban** (choose the duration) or **Reject ban**. |
+
+Either way, the AI never allowlists or unbans anyone, and every decision records who made it and when. By default
+the AI Review page lists everything still waiting for a person: pending reviews, recommendations awaiting
+approval, and unconfirmed auto-bans. Set `FILAMENT_FIREWALL_AI_AUTO_BAN=false` to turn off both auto-bans and
+recommendations, so the AI only reports.
+
 ### AI Review page and Ask AI
 
-While AI is enabled, each panel gets an **AI Review** page next to *Blocked Requests*, with a badge counting
-pending reviews. Each row shows the AI verdict and confidence (for example `Malicious 92%`), the one-line summary,
-and the evidence behind it. Admins with manage permission can:
+While AI is enabled, each panel gets an **AI Review** page next to *Blocked Requests*. Its badge counts the
+reviews that still need a human decision. Each row shows the AI verdict and confidence (for example
+`Malicious 92%`), the one-line summary, and the evidence behind it. Admins with manage permission can:
 
-- **Ban**: add a permanent manual Deny rule for the subject (the IPv4 address or the IPv6 `/64`).
-- **Allow / Approve**: add an Allow rule for the IP and lift any temporary ban on it, including AI bans.
-- **Dismiss / Reject**: close the review without changing any rules.
+- **Ban / Approve ban / Change ban**: ban the subject (the IPv4 address or the IPv6 `/64`) for the AI's duration,
+  7 days, 30 days, or permanently with a manual Deny rule.
+- **Confirm ban**: agree with an AI auto-ban and keep it as it is.
+- **Unblock**: lift the ban without allowlisting. This removes AI and other temporary bans, and any permanent
+  rule created from that review.
+- **Allow / Approve** (for appeals): allowlist the IP permanently and lift any ban on it.
+- **Dismiss / Reject ban / Reject** (for appeals): close the review without blocking anything.
 
-Ban and dismiss also work as bulk actions. The self-lockout guard applies to every ban. *Blocked Requests* gets an
+Ban, approve, confirm and dismiss also work as bulk actions. The self-lockout guard applies to every ban. *Blocked Requests* gets an
 **Ask AI** action that reviews one IP on demand: it looks back 24 hours and never auto-bans. To hide the page on a
 panel, use `FilamentFirewallPlugin::make()->aiReviewsResource(false)`.
 

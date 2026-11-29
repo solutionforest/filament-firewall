@@ -115,4 +115,15 @@ final class FirewallAiReview extends Model
     {
         return $query->where('status', AiReviewStatus::Pending->value);
     }
+
+    /**
+     * Reviews waiting for a human: pending, awaiting ban approval, or auto-banned but not yet confirmed.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeNeedsReview(Builder $query): Builder
+    {
+        return $query->whereIn('status', array_map(static fn (AiReviewStatus $status): string => $status->value, AiReviewStatus::needsReview()));
+    }
 }

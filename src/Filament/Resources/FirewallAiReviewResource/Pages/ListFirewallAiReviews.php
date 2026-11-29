@@ -7,6 +7,7 @@ namespace SolutionForest\FilamentFirewall\Filament\Resources\FirewallAiReviewRes
 use Filament\Resources\Pages\ListRecords;
 use Illuminate\Contracts\Support\Htmlable;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallAiReviewResource;
+use SolutionForest\FilamentFirewall\Services\AiReviewService;
 use SolutionForest\FilamentFirewall\Support\AuthorizesFirewall;
 
 class ListFirewallAiReviews extends ListRecords
@@ -15,7 +16,11 @@ class ListFirewallAiReviews extends ListRecords
 
     public function getSubheading(): string|Htmlable|null
     {
+        $mode = AiReviewService::banMode() === 'approve'
+            ? 'Approval mode: the AI only recommends bans; nothing is blocked until you approve.'
+            : 'Auto mode: the AI bans temporarily right away; confirm or unblock each auto-ban.';
+
         return AuthorizesFirewall::manageNotice()
-            ?? 'AI verdicts are judgment calls, not proof. Check the evidence before you ban or allow.';
+            ?? 'AI verdicts are judgment calls, not proof. Check the evidence before you decide. '.$mode;
     }
 }
