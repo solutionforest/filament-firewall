@@ -218,6 +218,13 @@ return [
     'ai' => [
         'enabled' => (bool) env('FILAMENT_FIREWALL_AI_ENABLED', false),
 
+        // Optional Laravel Pennant feature (requires laravel/pennant). When set, AI also needs this feature to be
+        // active for the global (null) scope, so it can be switched on and off at runtime without a deploy:
+        // Feature::for(null)->activate('filament-firewall-ai') / ->deactivate('filament-firewall-ai').
+        'feature' => env('FILAMENT_FIREWALL_AI_FEATURE'),
+        // How long the Pennant result is cached (keeps Pennant storage off the request path). 0 = no cache.
+        'feature_cache_seconds' => 30,
+
         // Name of an entry in `connections`.
         'connection' => env('FILAMENT_FIREWALL_AI_CONNECTION', 'default'),
 
