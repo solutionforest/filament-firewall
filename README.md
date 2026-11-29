@@ -234,6 +234,40 @@ php artisan filament-firewall:ai-test      # check the connection (sends no traf
 php artisan filament-firewall:ai-review    # run a review now [--scope=site:1] [--global] [--limit=20]
 ```
 
+### Multi-model consensus
+
+So that one model's mistake can't ban anyone, you can have several models review every IP and only auto-ban
+when enough of them agree:
+
+```php
+// config/filament-firewall.php
+'ai' => [
+    'consensus' => [
+        'enabled' => true, // or FILAMENT_FIREWALL_AI_CONSENSUS=true
+        'models' => [
+            ['provider' => 'openai'],                        // inline laravel/ai entries…
+            ['provider' => 'anthropic', 'model' => null],
+            ['provider' => 'gemini'],
+            // 'cli',                                        // …or connection names from ai.connections
+        ],
+        'min_agree' => 2,
+    ],
+],
+```
+
+- Every model gets the same prompt. An **auto-ban needs at least `min_agree` models to vote `malicious` with
+  confidence ≥ `ai.auto_ban.min_confidence` (90)**. One very confident model is never enough.
+- Without that agreement, the review is still saved with the majority verdict (a tie gives `unsure`) for an admin
+  to decide. Nothing is banned.
+- The AI Review page shows the agreement next to the verdict (for example `Malicious 94% · 2/3 agree`), and the
+  Evidence modal lists each model's vote and reasoning. Appeals and *Ask AI* use the same panel.
+- If a model fails, it only loses its vote, and the error names the model. The run stops only when every model
+  fails.
+- Each model counts as one call against `ai.budget.max_calls_per_day`, so a three-model panel costs three times
+  as much per batch. Calls run one after another.
+- Set `min_agree` to the number of models to require a unanimous decision. If `min_agree` is higher than the
+  number of models that answered, nothing is auto-banned.
+
 ### Local subscription login (CLI driver, experimental)
 
 Instead of an API key, reviews can run through a coding-agent CLI that is already installed and **logged in with

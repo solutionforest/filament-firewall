@@ -115,7 +115,10 @@ class FirewallAiReviewResource extends Resource
             return 'Awaiting AI';
         }
 
-        return sprintf('%s %d%%', $record->verdict->label(), $record->confidence);
+        $label = sprintf('%s %d%%', $record->verdict->label(), $record->confidence);
+        $agreement = $record->agreementLabel();
+
+        return $agreement !== null ? $label.' · '.$agreement : $label;
     }
 
     public static function infolist(Schema $schema): Schema
@@ -137,6 +140,16 @@ class FirewallAiReviewResource extends Resource
                 ->listWithLineBreaks()
                 ->bulleted()
                 ->placeholder('No evidence given.')
+                ->columnSpanFull(),
+            TextEntry::make('votes')
+                ->label('Model votes')
+                ->state(static fn (FirewallAiReview $record): array => array_map(
+                    static fn (array $vote): string => sprintf('%s: %s %d%%: %s', $vote['model'], ucfirst($vote['verdict']), $vote['confidence'], $vote['summary']),
+                    $record->votes ?? [],
+                ))
+                ->listWithLineBreaks()
+                ->bulleted()
+                ->visible(static fn (FirewallAiReview $record): bool => $record->votes !== null && $record->votes !== [])
                 ->columnSpanFull(),
             TextEntry::make('message')
                 ->label('Appeal message')

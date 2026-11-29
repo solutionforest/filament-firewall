@@ -8,10 +8,13 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use SolutionForest\FilamentFirewall\Ai\AiConsensus;
 use SolutionForest\FilamentFirewall\Ai\AiException;
 use SolutionForest\FilamentFirewall\Ai\AiManager;
+use SolutionForest\FilamentFirewall\Ai\AiPanel;
 use SolutionForest\FilamentFirewall\Ai\AiResponseParser;
 use SolutionForest\FilamentFirewall\Ai\Contracts\AiDriver;
+use SolutionForest\FilamentFirewall\Data\AiPanelAnswer;
 use SolutionForest\FilamentFirewall\Data\AiReviewCandidate;
 use SolutionForest\FilamentFirewall\Data\AiReviewReport;
 use SolutionForest\FilamentFirewall\Data\AiVerdictResult;
@@ -83,19 +86,18 @@ final readonly class AiReviewService
             throw new AiException('No logged blocked requests for this IP in the last 24 hours.');
         }
 
-        $driver ??= $this->ai->driver();
+        $panel = $driver !== null ? AiPanel::single($driver) : $this->ai->panel();
+        $answer = $this->ask($panel, $this->systemPrompt(), [$candidate->payload]);
 
-        if (! $this->consumeBudget()) {
-            throw new AiException('The daily AI call budget is used up (filament-firewall.ai.budget.max_calls_per_day).');
+        if ($answer->results === []) {
+            throw new AiException(match (true) {
+                $answer->errors !== [] => implode(' ', $answer->errors),
+                $answer->budgetExhausted => 'The daily AI call budget is used up (filament-firewall.ai.budget.max_calls_per_day).',
+                default => 'The AI answer did not contain a valid verdict.',
+            });
         }
 
-        $results = $this->ask($driver, $this->systemPrompt(), [$candidate->payload]);
-
-        if ($results === []) {
-            throw new AiException('The AI answer did not contain a valid verdict.');
-        }
-
-        return $this->persist($candidate, $results[0], $driver->label());
+        return $this->persist($candidate, $answer->results[0], $panel->label());
     }
 
     /**
@@ -173,7 +175,7 @@ final readonly class AiReviewService
         }
 
         try {
-            $driver ??= $this->ai->driver();
+            $panel = $driver !== null ? AiPanel::single($driver) : $this->ai->panel();
         } catch (AiException $exception) {
             return new AiReviewReport(candidates: $appeals->count(), errors: [$exception->getMessage()]);
         }
@@ -181,13 +183,9 @@ final readonly class AiReviewService
         $batchSize = max(1, $this->configInt('review.batch_size', 20));
         $reviewed = 0;
         $calls = 0;
+        $errors = [];
 
         foreach ($appeals->chunk($batchSize) as $batch) {
-            if (! $this->consumeBudget()) {
-                return new AiReviewReport(candidates: $appeals->count(), reviewed: $reviewed, calls: $calls, budgetExhausted: true);
-            }
-
-            $calls++;
             $byId = [];
             $payloads = [];
 
@@ -208,27 +206,32 @@ final readonly class AiReviewService
                 ];
             }
 
-            try {
-                $results = $this->ask($driver, $this->appealSystemPrompt(), $payloads);
-            } catch (AiException $exception) {
-                Log::warning('[filament-firewall] AI appeal review failed: '.$exception->getMessage());
+            $answer = $this->ask($panel, $this->appealSystemPrompt(), $payloads);
+            $calls += $answer->calls;
+            $errors = [...$errors, ...$answer->errors];
 
-                return new AiReviewReport(candidates: $appeals->count(), reviewed: $reviewed, calls: $calls, errors: [$exception->getMessage()]);
-            }
-
-            foreach ($results as $result) {
+            foreach ($answer->results as $result) {
                 $byId[$result->id]->forceFill([
                     'verdict' => $result->verdict,
                     'confidence' => $result->confidence,
                     'summary' => $result->summary,
                     'evidence' => $result->evidence,
-                    'model' => mb_substr($driver->label(), 0, 120),
+                    'votes' => $result->votes !== [] ? $result->votes : null,
+                    'model' => mb_substr($panel->label(), 0, 120),
                 ])->save();
                 $reviewed++;
             }
+
+            if ($answer->budgetExhausted || ($answer->answered === 0 && $answer->errors !== [])) {
+                if ($answer->errors !== []) {
+                    Log::warning('[filament-firewall] AI appeal review failed: '.implode(' ', $answer->errors));
+                }
+
+                return new AiReviewReport(candidates: $appeals->count(), reviewed: $reviewed, calls: $calls, budgetExhausted: $answer->budgetExhausted, errors: $errors);
+            }
         }
 
-        return new AiReviewReport(candidates: $appeals->count(), reviewed: $reviewed, calls: $calls);
+        return new AiReviewReport(candidates: $appeals->count(), reviewed: $reviewed, calls: $calls, errors: $errors);
     }
 
     public function appealsEnabled(): bool
@@ -306,19 +309,12 @@ final readonly class AiReviewService
         $errors = [];
 
         try {
-            $driver ??= $this->ai->driver();
+            $panel = $driver !== null ? AiPanel::single($driver) : $this->ai->panel();
         } catch (AiException $exception) {
             return new AiReviewReport(candidates: count($candidates), errors: [$exception->getMessage()]);
         }
 
         foreach (array_chunk($candidates, $batchSize) as $batch) {
-            if (! $this->consumeBudget()) {
-                $budgetExhausted = true;
-
-                break;
-            }
-
-            $calls++;
             $byId = [];
 
             foreach ($batch as $candidate) {
@@ -329,23 +325,32 @@ final readonly class AiReviewService
                 }
             }
 
-            try {
-                $results = $this->ask($driver, $this->systemPrompt(), array_map(static fn (AiReviewCandidate $candidate): array => $candidate->payload, $batch));
-            } catch (AiException $exception) {
-                $errors[] = $exception->getMessage();
-                Log::warning('[filament-firewall] AI review failed: '.$exception->getMessage());
+            $answer = $this->ask($panel, $this->systemPrompt(), array_map(static fn (AiReviewCandidate $candidate): array => $candidate->payload, $batch));
+            $calls += $answer->calls;
+            $errors = [...$errors, ...$answer->errors];
 
-                // The backend is down or misbehaving: stop instead of burning budget on every remaining batch.
-                break;
-            }
-
-            foreach ($results as $result) {
-                $review = $this->persist($byId[$result->id], $result, $driver->label());
+            foreach ($answer->results as $result) {
+                $review = $this->persist($byId[$result->id], $result, $panel->label());
                 $reviewed++;
 
                 if ($this->autoBanIfConfident($review, $result)) {
                     $autoBanned++;
                 }
+            }
+
+            if ($answer->errors !== []) {
+                Log::warning('[filament-firewall] AI review failed: '.implode(' ', $answer->errors));
+            }
+
+            if ($answer->budgetExhausted) {
+                $budgetExhausted = true;
+
+                break;
+            }
+
+            // Every model failed: the backend is down or misbehaving, so stop instead of burning budget.
+            if ($answer->answered === 0 && $answer->errors !== []) {
+                break;
             }
         }
 
@@ -537,6 +542,7 @@ final readonly class AiReviewService
             'confidence' => $result->confidence,
             'summary' => $result->summary,
             'evidence' => $result->evidence,
+            'votes' => $result->votes !== [] ? $result->votes : null,
             'model' => mb_substr($model, 0, 120),
             'event_count' => $candidate->eventCount,
             'first_seen_at' => $candidate->firstSeenAt,
@@ -548,6 +554,7 @@ final readonly class AiReviewService
     private function autoBanIfConfident(FirewallAiReview $review, AiVerdictResult $result): bool
     {
         if (! (bool) config('filament-firewall.ai.auto_ban.enabled', true)
+            || ! $result->quorum
             || $result->verdict !== AiVerdict::Malicious
             || $result->confidence < max(1, $this->configInt('auto_ban.min_confidence', 90))
             || $this->isProtected($review->ip, $review->scope)
@@ -559,7 +566,9 @@ final readonly class AiReviewService
         $this->firewall->ban(
             ip: $review->ip,
             minutes: max(1, $this->configInt('auto_ban.duration_minutes', 1440)),
-            reason: mb_substr(sprintf('AI review (%d%%): %s', $result->confidence, $result->summary), 0, 255),
+            reason: mb_substr($result->votes !== []
+                ? sprintf('AI consensus %d/%d (%d%%): %s', count(array_filter($result->votes, static fn (array $vote): bool => $vote['verdict'] === AiVerdict::Malicious->value)), $result->panelSize, $result->confidence, $result->summary)
+                : sprintf('AI review (%d%%): %s', $result->confidence, $result->summary), 0, 255),
             source: FirewallRule::SOURCE_AI,
             scope: $review->scope,
         );
@@ -619,12 +628,12 @@ final readonly class AiReviewService
     }
 
     /**
-     * @param  list<array<string, mixed>>  $payloads  Each payload carries a string `id`.
-     * @return list<AiVerdictResult>
+     * Ask every model of the panel (one budgeted call each) and combine their votes. A failing model only loses its
+     * vote; the answer reports how many models answered so callers can stop when all of them fail.
      *
-     * @throws AiException
+     * @param  list<array<string, mixed>>  $payloads  Each payload carries a string `id`.
      */
-    private function ask(AiDriver $driver, string $system, array $payloads): array
+    private function ask(AiPanel $panel, string $system, array $payloads): AiPanelAnswer
     {
         $ids = [];
 
@@ -634,7 +643,41 @@ final readonly class AiReviewService
             }
         }
 
-        return $this->parser->parse($driver->complete($system, $this->userPrompt($payloads), AiResponseParser::schema()), $ids);
+        $prompt = $this->userPrompt($payloads);
+        $votesByModel = [];
+        $calls = 0;
+        $budgetExhausted = false;
+        $errors = [];
+
+        foreach ($panel->members as $index => $member) {
+            if (! $this->consumeBudget()) {
+                $budgetExhausted = true;
+
+                break;
+            }
+
+            $calls++;
+            $label = $member->label();
+            $key = isset($votesByModel[$label]) ? $label.'#'.($index + 1) : $label;
+
+            try {
+                $votesByModel[$key] = $this->parser->parse($member->complete($system, $prompt, AiResponseParser::schema()), $ids);
+            } catch (AiException $exception) {
+                $errors[] = $panel->isConsensus() ? "[{$label}] ".$exception->getMessage() : $exception->getMessage();
+            }
+        }
+
+        $results = $panel->isConsensus()
+            ? AiConsensus::combine($votesByModel, $ids, count($panel->members), $panel->minAgree, max(1, $this->configInt('auto_ban.min_confidence', 90)))
+            : ($votesByModel === [] ? [] : array_values($votesByModel)[0]);
+
+        return new AiPanelAnswer(
+            results: $results,
+            calls: $calls,
+            answered: count($votesByModel),
+            budgetExhausted: $budgetExhausted,
+            errors: $errors,
+        );
     }
 
     /**
