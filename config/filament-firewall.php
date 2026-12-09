@@ -208,6 +208,33 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Optional ForestFirewall Control Plane connector (off by default)
+    |--------------------------------------------------------------------------
+    | Pushes app-layer blocked events and filament-loginguard lockouts to a
+    | ForestFirewall Control Plane, and pulls Ed25519-signed fleet rules down
+    | into this package's local rules. Nothing is sent unless enabled + URL +
+    | token are all configured.
+    */
+    'connector' => [
+        'enabled' => (bool) env('FILAMENT_FIREWALL_CONNECTOR_ENABLED', false),
+        'url' => env('FILAMENT_FIREWALL_CONNECTOR_URL'),
+        // A Guardian API token from the ForestFirewall server enrollment.
+        'token' => env('FILAMENT_FIREWALL_CONNECTOR_TOKEN'),
+        // Base64 Ed25519 verifying key printed by the Control Plane at enrollment.
+        'public_key' => env('FILAMENT_FIREWALL_CONNECTOR_PUBLIC_KEY'),
+        'verify_signature' => (bool) env('FILAMENT_FIREWALL_CONNECTOR_VERIFY_SIGNATURE', true),
+        'verify_tls' => (bool) env('FILAMENT_FIREWALL_CONNECTOR_VERIFY_TLS', true),
+        'timeout' => (int) env('FILAMENT_FIREWALL_CONNECTOR_TIMEOUT', 10),
+        // Queue pushes/rule pulls so requests never wait on the Control Plane.
+        'queue' => (bool) env('FILAMENT_FIREWALL_CONNECTOR_QUEUE', true),
+        // Optional scope stored on pulled rules (null = global).
+        'scope' => env('FILAMENT_FIREWALL_CONNECTOR_SCOPE'),
+        // Cron expression for `filament-firewall:forest-sync` (null disables scheduling).
+        'sync_schedule' => '*/5 * * * *',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Optional AI review (off until a connection is configured)
     |--------------------------------------------------------------------------
     | A scheduled job groups recent blocked requests per IP (IPv6 per /64), asks an AI model for a verdict,

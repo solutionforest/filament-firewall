@@ -46,6 +46,9 @@ final class FirewallRule extends Model
     /** Rules imported from the v4.x `firewall_ips` table by the upgrade migration. */
     public const string SOURCE_V4_IMPORT = 'v4_import';
 
+    /** Fleet rules pulled from a ForestFirewall Control Plane by the optional connector. */
+    public const string SOURCE_FOREST_FIREWALL = 'forest_firewall';
+
     protected $table = 'filament_firewall_rules';
 
     /** @var array<string, mixed> */

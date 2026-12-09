@@ -12,9 +12,13 @@ use SolutionForest\FilamentFirewall\Ai\AiResponseParser;
 use SolutionForest\FilamentFirewall\Commands\AiReviewCommand;
 use SolutionForest\FilamentFirewall\Commands\AiTestCommand;
 use SolutionForest\FilamentFirewall\Commands\CleanupFirewallCommand;
+use SolutionForest\FilamentFirewall\Commands\ForestFirewallSyncCommand;
 use SolutionForest\FilamentFirewall\Commands\UnbanIpCommand;
+use SolutionForest\FilamentFirewall\Connector\ForestFirewallConnector;
+use SolutionForest\FilamentFirewall\Events\FirewallBlocked;
 use SolutionForest\FilamentFirewall\Http\Controllers\AppealController;
 use SolutionForest\FilamentFirewall\Listeners\HandleLoginLockedOut;
+use SolutionForest\FilamentFirewall\Listeners\PushToForestFirewall;
 use SolutionForest\FilamentFirewall\Middleware\AllowlistFirewall;
 use SolutionForest\FilamentFirewall\Middleware\ProtectWithFirewall;
 use SolutionForest\FilamentFirewall\Middleware\SecurityHeaders;
@@ -55,6 +59,7 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
                 UnbanIpCommand::class,
                 AiReviewCommand::class,
                 AiTestCommand::class,
+                ForestFirewallSyncCommand::class,
             ])
             ->hasInstallCommand(static function (InstallCommand $command): void {
                 $command
@@ -77,6 +82,7 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
         $this->app->singleton(AiResponseParser::class);
         $this->app->singleton(AiReviewService::class);
         $this->app->singleton(AiReviewDecisions::class);
+        $this->app->singleton(ForestFirewallConnector::class);
     }
 
     public function packageBooted(): void
@@ -87,6 +93,8 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
         $router->aliasMiddleware('filament-firewall.allowlist', AllowlistFirewall::class);
         $router->aliasMiddleware('filament-firewall.whitelist', WhitelistRangeMiddleware::class);
         $router->aliasMiddleware('filament-firewall.headers', SecurityHeaders::class);
+
+        $this->app->make(Dispatcher::class)->listen(FirewallBlocked::class, PushToForestFirewall::class);
 
         // Visitor unblock appeal form. Always registered (the controller 404s unless AI + appeals are enabled) and
         // deliberately outside the `web` group: no session, cookies or CSRF token; a signed IP-bound link instead.
@@ -107,6 +115,16 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
                 $schedule->command('filament-firewall:cleanup')
                     ->cron($cron)
                     ->withoutOverlapping();
+            }
+
+            // Optional ForestFirewall connector: pull signed fleet rules on a schedule.
+            $rawConnectorCron = config('filament-firewall.connector.sync_schedule', '*/5 * * * *');
+
+            if ((bool) config('filament-firewall.connector.enabled', false) && is_string($rawConnectorCron) && trim($rawConnectorCron) !== '') {
+                $schedule->command('filament-firewall:forest-sync')
+                    ->cron(trim($rawConnectorCron))
+                    ->withoutOverlapping()
+                    ->runInBackground();
             }
 
             // Optional AI review: scheduled only when explicitly enabled.
