@@ -360,6 +360,35 @@ doing.
 - Signed links need correct absolute URLs. Behind a proxy, configure `TrustProxies` (or `URL::forceScheme('https')`)
   so the scheme and host match. Turn the feature off with `FILAMENT_FIREWALL_AI_APPEALS=false`.
 
+## Optional ForestFirewall Control Plane connector
+
+This package can optionally act as the Laravel app-layer sensor for a self-hosted
+[`solutionforest/forest-firewall`](https://github.com/solutionforest/forest-firewall) Control Plane.
+It is **off by default** and nothing leaves the host until `enabled`, `url` and `token` are all set.
+
+```dotenv
+FILAMENT_FIREWALL_CONNECTOR_ENABLED=true
+FILAMENT_FIREWALL_CONNECTOR_URL=https://firewall.example.com
+# Guardian API token issued when enrolling this server in the Control Plane
+FILAMENT_FIREWALL_CONNECTOR_TOKEN=ffg_...
+# Ed25519 verifying key printed by the Control Plane at enrollment
+FILAMENT_FIREWALL_CONNECTOR_PUBLIC_KEY=base64...
+# Optional: queue pushes (default true) and pull rules every five minutes
+FILAMENT_FIREWALL_CONNECTOR_QUEUE=true
+FILAMENT_FIREWALL_CONNECTOR_SYNC_SCHEDULE="*/5 * * * *"
+# Push at most one event per IP + reason per window (seconds; 0 disables)
+FILAMENT_FIREWALL_CONNECTOR_PUSH_THROTTLE=60
+```
+
+- **Up:** every `FirewallBlocked` event is queued to `POST /api/v1/guardian/events`, and
+  `filament-loginguard` `LoginLockedOut` events are forwarded as `login_lockout` events.
+- **Down:** `filament-firewall:forest-sync` pulls the signed fleet bundle from
+  `GET /api/v1/guardian/rules`, verifies the Ed25519 signature with the configured public key,
+  and applies `deny` + `block` rules locally under the `forest_firewall` source. Rules no longer
+  in the bundle are pruned.
+- **Fail-safe:** remote errors never reach request paths. Queued jobs retry; the scheduled sync
+  leaves existing local rules untouched when the Control Plane is unreachable.
+
 ## Upgrading from v4.x
 
 v5.0 is a standalone rewrite: `akaunting/laravel-firewall` is no longer used. Follow these steps in order.

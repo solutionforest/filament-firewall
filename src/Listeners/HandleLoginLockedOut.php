@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SolutionForest\FilamentFirewall\Listeners;
 
+use SolutionForest\FilamentFirewall\Connector\ForestFirewallConnector;
 use SolutionForest\FilamentFirewall\FilamentFirewall;
 use SolutionForest\FilamentFirewall\Models\FirewallRule;
 use SolutionForest\FilamentFirewall\Support\IpAddress;
@@ -16,6 +17,7 @@ final readonly class HandleLoginLockedOut
 {
     public function __construct(
         private FilamentFirewall $firewall,
+        private ForestFirewallConnector $connector,
     ) {}
 
     public function handle(object $event): void
@@ -43,5 +45,7 @@ final readonly class HandleLoginLockedOut
             reason: 'Auto-banned after login lockout',
             source: FirewallRule::SOURCE_LOGINGUARD,
         );
+
+        $this->connector->pushLoginLockout($ip);
     }
 }
