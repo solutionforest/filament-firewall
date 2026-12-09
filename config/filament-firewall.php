@@ -230,7 +230,9 @@ return [
         // Optional scope stored on pulled rules (null = global).
         'scope' => env('FILAMENT_FIREWALL_CONNECTOR_SCOPE'),
         // Cron expression for `filament-firewall:forest-sync` (null disables scheduling).
-        'sync_schedule' => '*/5 * * * *',
+        'sync_schedule' => env('FILAMENT_FIREWALL_CONNECTOR_SYNC_SCHEDULE', '*/5 * * * *'),
+        // Push at most one event per IP + reason in this window (0 disables de-duplication).
+        'push_throttle_seconds' => (int) env('FILAMENT_FIREWALL_CONNECTOR_PUSH_THROTTLE', 60),
     ],
 
     /*

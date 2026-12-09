@@ -6,6 +6,7 @@ namespace SolutionForest\FilamentFirewall\Connector;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
 use RuntimeException;
@@ -266,19 +267,42 @@ final class ForestFirewallConnector
      */
     private function dispatchEvent(array $event): void
     {
-        $job = new PushForestFirewallEvent($event);
-
-        if ($this->flag('filament-firewall.connector.queue', true)) {
-            dispatch($job);
-
-            return;
-        }
-
         try {
+            if (! $this->shouldPush($event)) {
+                return;
+            }
+
+            if ($this->flag('filament-firewall.connector.queue', true)) {
+                dispatch(new PushForestFirewallEvent($event));
+
+                return;
+            }
+
             $this->deliverEvent($event);
         } catch (\Throwable) {
-            // Synchronous mode has no queue retry; a Control Plane outage must never affect traffic.
+            // A Control Plane, queue or cache outage must never affect traffic on the request path.
         }
+    }
+
+    /**
+     * De-duplicates pushes per IP + reason so a flood of blocked requests from one attacker (including
+     * IPs banned by pulled fleet rules) produces one upstream event per window, not one per request.
+     *
+     * @param  array<mixed, mixed>  $event
+     */
+    private function shouldPush(array $event): bool
+    {
+        $raw = config('filament-firewall.connector.push_throttle_seconds', 60);
+        $seconds = is_numeric($raw) ? (int) $raw : 60;
+
+        if ($seconds <= 0) {
+            return true;
+        }
+
+        $ip = is_string($event['ip'] ?? null) ? $event['ip'] : '';
+        $reason = is_string($event['reason'] ?? null) ? $event['reason'] : '';
+
+        return Cache::add('filament-firewall:forest-push:'.sha1($ip.'|'.$reason), true, $seconds);
     }
 
     private function client(): PendingRequest

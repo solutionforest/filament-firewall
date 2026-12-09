@@ -376,6 +376,8 @@ FILAMENT_FIREWALL_CONNECTOR_PUBLIC_KEY=base64...
 # Optional: queue pushes (default true) and pull rules every five minutes
 FILAMENT_FIREWALL_CONNECTOR_QUEUE=true
 FILAMENT_FIREWALL_CONNECTOR_SYNC_SCHEDULE="*/5 * * * *"
+# Push at most one event per IP + reason per window (seconds; 0 disables)
+FILAMENT_FIREWALL_CONNECTOR_PUSH_THROTTLE=60
 ```
 
 - **Up:** every `FirewallBlocked` event is queued to `POST /api/v1/guardian/events`, and

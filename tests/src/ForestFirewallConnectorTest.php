@@ -156,3 +156,31 @@ it('stays inert when the connector is disabled', function (): void {
 
     Http::assertNothingSent();
 });
+
+it('de-duplicates repeated pushes for the same IP and reason', function (): void {
+    Http::fake([
+        'firewall.test/api/v1/guardian/events' => Http::response(['ingested' => 1], 202),
+    ]);
+
+    $connector = app(ForestFirewallConnector::class);
+
+    foreach (range(1, 5) as $_) {
+        $connector->pushBlockedRequest(new FirewallBlocked('203.0.113.20', 'denylist', 'GET', '/', 403));
+    }
+
+    $connector->pushBlockedRequest(new FirewallBlocked('203.0.113.20', 'rate_limit', 'GET', '/', 429));
+
+    Http::assertSentCount(2);
+});
+
+it('never throws on the request path when the control plane is down', function (): void {
+    Http::fake([
+        'firewall.test/api/v1/guardian/events' => Http::response('down', 503),
+    ]);
+
+    app(ForestFirewallConnector::class)->pushBlockedRequest(
+        new FirewallBlocked('203.0.113.21', 'probe', 'GET', '/.env', 404),
+    );
+
+    Http::assertSentCount(1);
+});
