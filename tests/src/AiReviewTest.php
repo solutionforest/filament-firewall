@@ -24,6 +24,8 @@ beforeEach(function (): void {
     config()->set('filament-firewall.bypass.ips', ['127.0.0.1', '::1']);
     config()->set('filament-firewall.trusted_proxies', []);
     config()->set('filament-firewall.ai.enabled', true);
+    // These tests exercise the AI-bans-first flow; `approve` is the default.
+    config()->set('filament-firewall.ai.auto_ban.mode', 'auto');
     config()->set('filament-firewall.ai.connection', 'default');
     config()->set('filament-firewall.ai.connections.default.provider', null);
     config()->set('filament-firewall.ai.connections.default.model', null);

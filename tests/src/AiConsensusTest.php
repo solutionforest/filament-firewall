@@ -27,6 +27,8 @@ beforeEach(function (): void {
     app(AiManager::class)->forgetExtensions();
     config()->set('filament-firewall.bypass.ips', ['127.0.0.1', '::1']);
     config()->set('filament-firewall.ai.enabled', true);
+    // These tests exercise the AI-bans-first flow; `approve` is the default.
+    config()->set('filament-firewall.ai.auto_ban.mode', 'auto');
     config()->set('filament-firewall.ai.consensus.enabled', true);
     config()->set('filament-firewall.ai.consensus.min_agree', 2);
     config()->set('ai.default', 'openai');

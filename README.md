@@ -21,7 +21,7 @@ Rebuilt from the ground up in **v5.0** with zero third-party firewall dependenci
 - **Multi-panel & multi-tenant native:** Independent per-panel resource toggles, per-panel Gate/closure authorization (`authorizeViewUsing` / `authorizeManageUsing`), custom auth guards, and optional tenant/site scoping (`scopeUsing` + `FilamentFirewall::resolveScopeUsing`).
 - **Pairs with [`solution-forest/filament-loginguard`](https://github.com/solutionforest/filament-loginguard):** Optionally auto-bans IPs at the firewall layer when `LoginLockedOut` fires.
 
-- **Experimental, optional AI review:** AI-scored triage of blocked traffic with an admin review queue, optional temporary auto-bans, and visitor unblock appeals. Uses [laravel/ai](https://github.com/laravel/ai) or a logged-in local CLI. Off by default and can be switched with a Laravel Pennant flag ([details](#optional-ai-review-experimental)).
+- **Experimental, optional AI review:** AI-scored triage of blocked traffic (queued right after a block) with an admin review queue, human-approved or temporary automatic bans, and visitor unblock appeals. Uses [laravel/ai](https://github.com/laravel/ai) or a logged-in local CLI. Off by default and can be switched with a Laravel Pennant flag ([details](#optional-ai-review-experimental)).
 
 **[Project site](https://solutionforest.github.io/filament-firewall/)** · **[Changelog](CHANGELOG.md)**
 
@@ -241,18 +241,30 @@ Feature::for(null)->deactivate('filament-firewall-ai');
 ### How it works
 
 The firewall can ask an AI model to triage blocked traffic. It is **off** until you enable it and configure a
-connection. When it is on, a scheduled job (every 15 minutes by default) does the following:
+connection. When it is on, a blocked request is answered straight away and queues a review job (after 10 seconds,
+at most once a minute per scope). A scheduled run every 15 minutes catches anything the queue missed. Each review
+does the following:
 
 1. Groups recent blocked requests per IP (IPv6 per `/64`) and skips bypassed, trusted-proxy and allowlisted IPs.
 2. Sends the model a summary for each IP: block reasons, counts, the most requested paths (without query
    strings) and user agents.
 3. Stores the model's verdict (`malicious` / `benign` / `unsure`), confidence (0–100), a one-sentence summary
    and its evidence in `filament_firewall_ai_reviews` for admins to review.
-4. By default, **temporarily** bans an IP when the model rates it `malicious` with at least 90% confidence. These
-   bans have the rule source `ai` and are capped per day. The AI never allowlists or unbans anyone.
+4. When the model rates an IP `malicious` with at least 90% confidence, it **recommends a ban for an admin to
+   approve** (the default `approve` mode). The IP's **next** requests are blocked once an admin approves, or right
+   away in `auto` mode (see [Human in the loop](#human-in-the-loop)). The AI never allowlists or unbans anyone.
 
 It never runs on the request path. If the model times out, returns an error or hits the budget, the run is
 skipped and traffic is not affected.
+
+The queued review needs a queue worker (`php artisan queue:work`). With the `sync` queue connection the firewall
+does not queue reviews, because that would make visitors wait for the AI; the 15-minute schedule still runs.
+
+```dotenv
+FILAMENT_FIREWALL_AI_QUEUE=true                 # queue a review when requests are blocked (default)
+FILAMENT_FIREWALL_AI_QUEUE_CONNECTION=redis     # optional, default: the app's queue connection
+FILAMENT_FIREWALL_AI_QUEUE_NAME=firewall        # optional queue name
+```
 
 AI calls go through [laravel/ai](https://github.com/laravel/ai), so any provider it supports works. Configure
 providers and keys in `config/ai.php` (`php artisan vendor:publish --tag=ai-config`), then enable the review:
@@ -363,8 +375,10 @@ malicious (and, with consensus, enough models agree):
 
 | Mode | What the AI does | What a human does |
 | --- | --- | --- |
-| `auto` (default) | Bans **temporarily** right away (`auto_ban.duration_minutes`, capped per day). | **Confirm ban** to agree, **Change ban** to make it longer or permanent, or **Unblock** / **Allow** to undo it. |
-| `approve` | Blocks **nothing**. The review is marked *Awaiting ban approval*. | **Approve ban** (choose the duration) or **Reject ban**. |
+| `approve` (default) | Blocks **nothing**. The review is marked *Awaiting ban approval*. | **Approve ban** (choose the duration) or **Reject ban**. |
+| `auto` | Bans **temporarily** right away (`auto_ban.duration_minutes`, capped per day). | **Confirm ban** to agree, **Change ban** to make it longer or permanent, or **Unblock** / **Allow** to undo it. |
+
+Up to 5.1.0-beta.4 the default was `auto`. To keep that behaviour, set `FILAMENT_FIREWALL_AI_BAN_MODE=auto`.
 
 Either way, the AI never allowlists or unbans anyone, and every decision records who made it and when. By default
 the AI Review page lists everything still waiting for a person: pending reviews, recommendations awaiting
