@@ -19,6 +19,7 @@ use SolutionForest\FilamentFirewall\Events\FirewallBlocked;
 use SolutionForest\FilamentFirewall\Http\Controllers\AppealController;
 use SolutionForest\FilamentFirewall\Listeners\HandleLoginLockedOut;
 use SolutionForest\FilamentFirewall\Listeners\PushToForestFirewall;
+use SolutionForest\FilamentFirewall\Listeners\QueueAiReview;
 use SolutionForest\FilamentFirewall\Middleware\AllowlistFirewall;
 use SolutionForest\FilamentFirewall\Middleware\ProtectWithFirewall;
 use SolutionForest\FilamentFirewall\Middleware\SecurityHeaders;
@@ -95,6 +96,7 @@ class FilamentFirewallServiceProvider extends PackageServiceProvider
         $router->aliasMiddleware('filament-firewall.headers', SecurityHeaders::class);
 
         $this->app->make(Dispatcher::class)->listen(FirewallBlocked::class, PushToForestFirewall::class);
+        $this->app->make(Dispatcher::class)->listen(FirewallBlocked::class, QueueAiReview::class);
 
         // Visitor unblock appeal form. Always registered (the controller 404s unless AI + appeals are enabled) and
         // deliberately outside the `web` group: no session, cookies or CSRF token; a signed IP-bound link instead.

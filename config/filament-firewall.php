@@ -239,10 +239,11 @@ return [
     |--------------------------------------------------------------------------
     | Optional AI review (off until a connection is configured)
     |--------------------------------------------------------------------------
-    | A scheduled job groups recent blocked requests per IP (IPv6 per /64), asks an AI model for a verdict,
-    | confidence and short evidence, and stores the result for admin review. It never runs on the request
-    | path: AI errors, timeouts or budget limits never affect traffic. The AI can only ban (temporarily);
-    | allowing or unbanning stays a human decision.
+    | Blocked requests queue a review job (and a scheduled job runs as a fallback) that groups recent blocked
+    | requests per IP (IPv6 per /64), asks an AI model for a verdict, confidence and short evidence, and stores
+    | the result for admin review. It never runs on the request path: the request is answered at once, and AI
+    | errors, timeouts or budget limits never affect traffic. By default the AI only recommends a ban and an
+    | admin decides (`auto_ban.mode`); allowing or unbanning is always a human decision.
     */
     'ai' => [
         'enabled' => (bool) env('FILAMENT_FIREWALL_AI_ENABLED', false),
@@ -302,7 +303,20 @@ return [
         ],
 
         'review' => [
+            // Queue a review shortly after a request is blocked, so the verdict is ready before the IP's next
+            // requests. Needs a queue worker; skipped for the `sync` queue connection (the schedule below still runs).
+            'queue' => [
+                'enabled' => (bool) env('FILAMENT_FIREWALL_AI_QUEUE', true),
+                // Null = the app's default queue connection / queue.
+                'connection' => env('FILAMENT_FIREWALL_AI_QUEUE_CONNECTION'),
+                'queue' => env('FILAMENT_FIREWALL_AI_QUEUE_NAME'),
+                // Wait before reviewing so a burst of requests is reviewed together.
+                'delay_seconds' => 10,
+                // At most one queued review per scope in this window.
+                'debounce_seconds' => 60,
+            ],
             // Cron expression for the scheduled `filament-firewall:ai-review` run (null disables scheduling).
+            // With the queue trigger on, this is a fallback that catches anything the queue missed.
             'schedule' => '*/15 * * * *',
             // Only blocked requests from this window are analysed.
             'lookback_minutes' => 60,
@@ -321,10 +335,10 @@ return [
             // Act on subjects the model rates `malicious` with at least `min_confidence` (and, with consensus,
             // enough agreeing models).
             'enabled' => (bool) env('FILAMENT_FIREWALL_AI_AUTO_BAN', true),
-            // Human in the loop:
-            // - auto:    ban right away (temporarily); an admin confirms the ban or unblocks it.
-            // - approve: nothing is blocked; the review waits for an admin to approve the ban.
-            'mode' => env('FILAMENT_FIREWALL_AI_BAN_MODE', 'auto'),
+            // Who makes the final decision:
+            // - approve (default): nothing is blocked; the AI recommends and an admin approves or rejects the ban.
+            // - auto:    the AI bans right away (temporarily); an admin confirms the ban or unblocks it.
+            'mode' => env('FILAMENT_FIREWALL_AI_BAN_MODE', 'approve'),
             'min_confidence' => 90,
             'duration_minutes' => 1440,
             // Safety cap on AI-issued bans per day (0 = unlimited).

@@ -23,6 +23,8 @@ beforeEach(function (): void {
     Cache::flush();
     config()->set('filament-firewall.bypass.ips', ['127.0.0.1', '::1']);
     config()->set('filament-firewall.ai.enabled', true);
+    // These tests exercise the AI-bans-first flow; `approve` is the default.
+    config()->set('filament-firewall.ai.auto_ban.mode', 'auto');
     config()->set('ai.default', 'openai');
 
     $this->actingAs(TestUser::query()->create(['name' => 'Admin', 'email' => 'hitl@example.test', 'password' => bcrypt('x')]));

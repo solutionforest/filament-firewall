@@ -31,7 +31,7 @@ use SolutionForest\FilamentFirewall\Support\IpAddress;
  * (IPv4 address / IPv6 network), asks the configured model for a verdict, stores reviews for admins, and
  * optionally issues temporary bans for high-confidence malicious verdicts.
  *
- * Never called from the HTTP request path. Every failure mode (AI down, budget hit, bad answer) only skips work.
+ * Never called from the HTTP request path (the scheduled command and the queued RunAiReview job call it). Every failure mode (AI down, budget hit, bad answer) only skips work.
  */
 final readonly class AiReviewService
 {
@@ -603,7 +603,7 @@ final readonly class AiReviewService
      */
     public static function banMode(): string
     {
-        return config('filament-firewall.ai.auto_ban.mode', 'auto') === 'approve' ? 'approve' : 'auto';
+        return config('filament-firewall.ai.auto_ban.mode', 'approve') === 'auto' ? 'auto' : 'approve';
     }
 
     private function consumeBudget(): bool
