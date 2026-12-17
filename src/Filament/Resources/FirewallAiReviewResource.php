@@ -24,6 +24,7 @@ use Illuminate\Support\Collection;
 use SolutionForest\FilamentFirewall\Ai\AiManager;
 use SolutionForest\FilamentFirewall\Enums\AiReviewStatus;
 use SolutionForest\FilamentFirewall\Enums\AiVerdict;
+use SolutionForest\FilamentFirewall\Filament\Resources\Concerns\HasScopeSelection;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallAiReviewResource\Pages\ListFirewallAiReviews;
 use SolutionForest\FilamentFirewall\FilamentFirewallPlugin;
 use SolutionForest\FilamentFirewall\Models\FirewallAiReview;
@@ -36,6 +37,8 @@ use UnitEnum;
  */
 class FirewallAiReviewResource extends Resource
 {
+    use HasScopeSelection;
+
     protected static ?string $model = FirewallAiReview::class;
 
     protected static bool $isScopedToTenant = false;
@@ -178,6 +181,8 @@ class FirewallAiReviewResource extends Resource
                     ->description(static fn (FirewallAiReview $record): ?string => $record->subject !== $record->ip ? $record->subject : null)
                     ->searchable(['ip', 'subject']),
 
+                self::scopeColumn(),
+
                 TextColumn::make('kind')
                     ->label('Type')
                     ->badge()
@@ -213,6 +218,7 @@ class FirewallAiReviewResource extends Resource
             ])
             ->defaultSort('id', 'desc')
             ->filters([
+                self::scopeFilter(),
                 SelectFilter::make('status')
                     ->multiple()
                     ->options(collect(AiReviewStatus::cases())->mapWithKeys(static fn (AiReviewStatus $status): array => [$status->value => $status->label()])->all())
@@ -368,15 +374,7 @@ class FirewallAiReviewResource extends Resource
         /** @var Builder<FirewallAiReview> $query */
         $query = parent::getEloquentQuery();
 
-        $scope = FilamentFirewallPlugin::current()?->resolvePanelScope();
-
-        if ($scope !== null) {
-            $query->where('scope', $scope);
-        } else {
-            $query->whereNull('scope');
-        }
-
-        return $query;
+        return self::applyScopeConstraint($query);
     }
 
     public static function getPages(): array

@@ -17,6 +17,7 @@ use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource;
 use SolutionForest\FilamentFirewall\Middleware\AllowlistPanelFirewall;
 use SolutionForest\FilamentFirewall\Middleware\ProtectPanelWithFirewall;
 use SolutionForest\FilamentFirewall\Middleware\SecurityHeaders;
+use SolutionForest\FilamentFirewall\Support\AuthorizesFirewall;
 
 /**
  * Multi-panel, multi-tenant Filament v5 plugin for Solution Forest Filament Firewall.
@@ -49,6 +50,14 @@ class FilamentFirewallPlugin implements Plugin
 
     /** @var (Closure(): ?string)|null */
     protected ?Closure $scopeUsing = null;
+
+    /** @var array<string, string>|(Closure(): array<string, string>)|null */
+    protected array|Closure|null $scopes = null;
+
+    protected bool $resolvesScopeByHost = false;
+
+    /** @var (Closure(Authenticatable): bool)|null */
+    protected ?Closure $manageAllScopesUsing = null;
 
     public function getId(): string
     {
@@ -134,6 +143,176 @@ class FilamentFirewallPlugin implements Plugin
         $this->scopeUsing = $callback;
 
         return $this;
+    }
+
+    /**
+     * Scopes (sites, tenants, subdomains...) an admin can pick from when managing rules in this panel, as
+     * `scope => label`. When set, the resources list rules for every listed scope plus global rules, show an
+     * "Applies to" column/filter, and the rule form gets an "Applies to" select prefilled with the current scope.
+     *
+     * @param  array<string, string>|(Closure(): array<string, string>)|null  $scopes
+     */
+    public function scopes(array|Closure|null $scopes): static
+    {
+        $this->scopes = $scopes;
+
+        return $this;
+    }
+
+    /**
+     * Shortcut for one codebase serving several (sub)domains: each host gets its own `host:<domain>` scope.
+     * Pass a list of hosts or `host => label`. Unless an app-wide resolver is already registered, requests to a
+     * listed host are evaluated with that host's rules (plus global rules); other hosts use global rules only.
+     *
+     * @param  array<int|string, string>  $domains
+     */
+    public function domains(array $domains): static
+    {
+        $scopes = [];
+
+        foreach ($domains as $key => $value) {
+            $host = is_string($key) ? $key : $value;
+            $label = is_string($key) ? $value : $host;
+            $scopes[self::hostScope($host)] = $label;
+        }
+
+        $this->scopes = $scopes;
+        $this->resolvesScopeByHost = true;
+
+        return $this;
+    }
+
+    /**
+     * Decide per user who may manage every scope listed in `scopes()` / `domains()` (e.g. a super admin).
+     * Everyone else is locked to the scope of the domain they are browsing: they only see and create that
+     * domain's rules, and the firewall pages are hidden on hosts that are not listed.
+     * Without this callback, every authorized user manages all listed scopes.
+     *
+     * @param  (Closure(Authenticatable): bool)|null  $callback
+     */
+    public function manageAllScopesUsing(?Closure $callback): static
+    {
+        $this->manageAllScopesUsing = $callback;
+
+        return $this;
+    }
+
+    public function canManageAllScopes(): bool
+    {
+        if (! $this->manageAllScopesUsing instanceof Closure) {
+            return true;
+        }
+
+        return AuthorizesFirewall::userPasses($this->manageAllScopesUsing);
+    }
+
+    /**
+     * True when scopes are configured but the current user may only manage the scope of the current domain.
+     */
+    public function isLockedToCurrentScope(): bool
+    {
+        return ! $this->hasScopeResolver() && $this->getScopeOptions() !== [] && ! $this->canManageAllScopes();
+    }
+
+    /**
+     * A locked user on a host that is not one of the configured scopes has nothing they may manage.
+     */
+    public function hasNoAccessibleScope(): bool
+    {
+        return $this->isLockedToCurrentScope() && $this->resolvePanelScope() === null;
+    }
+
+    public static function hostScope(string $host): string
+    {
+        return 'host:'.strtolower(trim($host));
+    }
+
+    /**
+     * Whether the current user picks from several scopes in this panel (see `manageAllScopesUsing()`).
+     */
+    public function managesScopes(): bool
+    {
+        return $this->getScopeOptions() !== [] && $this->canManageAllScopes();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getScopeOptions(): array
+    {
+        $scopes = $this->scopes instanceof Closure ? ($this->scopes)() : $this->scopes;
+
+        if (! is_array($scopes)) {
+            return [];
+        }
+
+        $options = [];
+
+        foreach ($scopes as $scope => $label) {
+            $scope = trim((string) $scope);
+
+            if ($scope !== '') {
+                $options[$scope] = $label !== '' ? $label : $scope;
+            }
+        }
+
+        return $options;
+    }
+
+    /**
+     * Human label for a stored scope (`null` = global rule that applies everywhere).
+     */
+    public function scopeLabel(?string $scope): string
+    {
+        if ($scope === null) {
+            return self::globalScopeLabel();
+        }
+
+        return $this->getScopeOptions()[$scope] ?? $scope;
+    }
+
+    public static function globalScopeLabel(): string
+    {
+        $translated = trans('filament-firewall::filament-firewall.scope.global');
+
+        return is_string($translated) && $translated !== 'filament-firewall::filament-firewall.scope.global'
+            ? $translated
+            : 'Everywhere (global)';
+    }
+
+    /**
+     * Scopes the resources may show: every configured scope plus this panel's own scope.
+     *
+     * @return list<string>
+     */
+    public function visibleScopes(): array
+    {
+        $scopes = array_keys($this->getScopeOptions());
+        $own = $this->resolvePanelScope();
+
+        if ($own !== null && ! in_array($own, $scopes, true)) {
+            $scopes[] = $own;
+        }
+
+        return $scopes;
+    }
+
+    /**
+     * Scope the "Applies to" select is prefilled with: the scope of the request the admin is on, when listed.
+     */
+    public function defaultFormScope(): ?string
+    {
+        $current = $this->resolveFirewallScope();
+
+        return $current !== null && array_key_exists($current, $this->getScopeOptions()) ? $current : null;
+    }
+
+    /**
+     * Whether a rule stored with `$scope` is evaluated for the admin's own current request.
+     */
+    public function scopeAffectsCurrentRequest(?string $scope): bool
+    {
+        return $scope === null || $scope === $this->resolveFirewallScope();
     }
 
     public function hasRulesResource(): bool
@@ -237,7 +416,13 @@ class FilamentFirewallPlugin implements Plugin
     public function resolvePanelScope(): ?string
     {
         if (! $this->scopeUsing instanceof Closure) {
-            return null;
+            if (! $this->isLockedToCurrentScope()) {
+                return null;
+            }
+
+            $current = app(FilamentFirewall::class)->resolveScope(request());
+
+            return $current !== null && array_key_exists($current, $this->getScopeOptions()) ? $current : null;
         }
 
         $scope = ($this->scopeUsing)();
@@ -247,6 +432,16 @@ class FilamentFirewallPlugin implements Plugin
 
     public function register(Panel $panel): void
     {
+        $firewall = app(FilamentFirewall::class);
+
+        if ($this->resolvesScopeByHost && ! $firewall->hasScopeResolver()) {
+            $firewall->resolveScopeUsing(function (Request $request): ?string {
+                $scope = self::hostScope($request->getHost());
+
+                return array_key_exists($scope, $this->getScopeOptions()) ? $scope : null;
+            });
+        }
+
         $resources = [];
 
         if ($this->rulesResourceEnabled) {

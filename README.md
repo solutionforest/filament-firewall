@@ -80,6 +80,51 @@ FilamentFirewallPlugin::make()
 `scopeUsing()` callback used for request evaluation should not rely solely on `Filament::getTenant()` (read the
 tenant from the route, e.g. `request()->route('tenant')`, if needed).
 
+#### Separate rules per subdomain
+
+When one codebase serves several (sub)domains, list them on the plugin. Admins can then manage every domain's
+allow and deny lists from the Filament portal:
+
+```php
+FilamentFirewallPlugin::make()
+    ->protectPanel()
+    ->domains([
+        'shop.example.com' => 'Shop',
+        'api.example.com' => 'API',
+        'partners.example.com' => 'Partners',
+    ]);
+```
+
+- Each domain gets its own `host:<domain>` scope: its own rules, bans, rate-limit counters and blocked-request log.
+  Requests to a listed domain use that domain's rules plus global rules. Other hosts use global rules only.
+- The rule form gets an **Applies to** field. It is **prefilled with the domain you are browsing**, and you can
+  pick another domain or *Everywhere (global)*. The Rules, Blocked requests and AI Review pages show an
+  **Applies to** column and filter.
+- *Ban IP* / *Allow IP* on a blocked request applies to the domain the request was blocked on.
+- The self-lockout guard only blocks rules that would lock you out of the domain you are using.
+- `domains()` registers the request resolver for you, unless you already called
+  `FilamentFirewall::resolveScopeUsing()`, in which case yours is kept.
+
+**Super admin vs. domain admins.** By default every authorized admin manages all listed domains. To let only
+super admins see everything, add `manageAllScopesUsing()`:
+
+```php
+FilamentFirewallPlugin::make()
+    ->domains([...])
+    ->manageAllScopesUsing(fn ($user): bool => $user->is_super_admin);
+```
+
+| Who | Where they sign in | What they see and manage |
+| --- | --- | --- |
+| Super admin | any host | rules of every listed domain + global rules, with the **Applies to** picker |
+| Other admins | `shop.example.com/admin` | only Shop's rules and blocked requests; new rules are always saved for Shop |
+| Other admins | a host that is not listed | the firewall pages are hidden |
+
+For scopes that are not hostnames (tenants, sites), use `->scopes(['site:1' => 'Main site', ...])` together with
+`FilamentFirewall::resolveScopeUsing()`. Login-lockout bans from `filament-loginguard` and rules pulled by the
+ForestFirewall connector are global by default (`connector.scope` changes the connector's scope). The CLI
+commands take the same scope: `filament-firewall:unban 203.0.113.10 --scope=host:shop.example.com`.
+
 ### Authorization (secure by default)
 
 | Capability | Nothing configured | Configured |
