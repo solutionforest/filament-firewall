@@ -43,6 +43,11 @@ final class FilamentFirewall
         self::$requestScopeResolver = $resolver;
     }
 
+    public function hasScopeResolver(): bool
+    {
+        return self::$requestScopeResolver instanceof Closure;
+    }
+
     public function resolveScope(Request $request): ?string
     {
         if (! self::$requestScopeResolver instanceof Closure) {

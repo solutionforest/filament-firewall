@@ -14,6 +14,11 @@ return [
     'ai_reviews' => [
         'navigation_label' => 'AI Review',
     ],
+    'scope' => [
+        'label' => 'Applies to',
+        'global' => 'Everywhere (global)',
+    ],
+
     'form' => [
         'field' => [
             'ip' => 'IP Address (IPv4 or IPv6)',

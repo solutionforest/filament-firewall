@@ -82,27 +82,33 @@ tenant from the route, e.g. `request()->route('tenant')`, if needed).
 
 #### Separate rules per subdomain
 
-When one codebase serves several subdomains (for example `shop.example.com`, `api.example.com` and
-`admin.example.com`), use the request host as the scope. Each subdomain then gets its own rules, bans, rate-limit
-counters and blocked-request log:
+When one codebase serves several (sub)domains, list them on the plugin. Admins can then manage every domain's
+allow and deny lists from the Filament portal:
 
 ```php
-// AppServiceProvider::boot()
-FilamentFirewall::resolveScopeUsing(fn (Request $request): string => 'host:'.$request->getHost());
-
-// Panel: the Rules / Blocked requests pages show and create rules for the host the admin is browsing.
 FilamentFirewallPlugin::make()
-    ->scopeUsing(fn (): string => 'host:'.request()->getHost());
+    ->protectPanel()
+    ->domains([
+        'shop.example.com' => 'Shop',
+        'api.example.com' => 'API',
+        'partners.example.com' => 'Partners',
+    ]);
 ```
 
-- Rules with no scope (`scope = null`) are global and still apply on **every** subdomain. Use them for
-  blocklists you want everywhere.
-- A rule created in the panel is saved with the panel's scope. To manage `shop.example.com`'s rules, open the
-  panel on `shop.example.com`. Rules for other hosts can be created in code with
-  `FirewallRule::create(['scope' => 'host:shop.example.com', ...])` or `FilamentFirewall::ban($ip, scope: ...)`.
-- Login-lockout bans from `filament-loginguard` and rules pulled by the ForestFirewall connector are global by
-  default (`connector.scope` changes the connector's scope).
-- The CLI commands take the same scope: `filament-firewall:unban 203.0.113.10 --scope=host:shop.example.com`.
+- Each domain gets its own `host:<domain>` scope: its own rules, bans, rate-limit counters and blocked-request log.
+  Requests to a listed domain use that domain's rules plus global rules. Other hosts use global rules only.
+- The rule form gets an **Applies to** field. It is **prefilled with the domain you are browsing**, and you can
+  pick another domain or *Everywhere (global)*. The Rules, Blocked requests and AI Review pages show an
+  **Applies to** column and filter.
+- *Ban IP* / *Allow IP* on a blocked request applies to the domain the request was blocked on.
+- The self-lockout guard only blocks rules that would lock you out of the domain you are using.
+- `domains()` registers the request resolver for you, unless you already called
+  `FilamentFirewall::resolveScopeUsing()`, in which case yours is kept.
+
+For scopes that are not hostnames (tenants, sites), use `->scopes(['site:1' => 'Main site', ...])` together with
+`FilamentFirewall::resolveScopeUsing()`. Login-lockout bans from `filament-loginguard` and rules pulled by the
+ForestFirewall connector are global by default (`connector.scope` changes the connector's scope). The CLI
+commands take the same scope: `filament-firewall:unban 203.0.113.10 --scope=host:shop.example.com`.
 
 ### Authorization (secure by default)
 

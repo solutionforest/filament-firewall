@@ -16,6 +16,7 @@ use Filament\Actions\RestoreAction;
 use Filament\Actions\RestoreBulkAction;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
@@ -33,6 +34,7 @@ use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Support\Carbon;
 use SolutionForest\FilamentFirewall\Enums\FirewallMode;
 use SolutionForest\FilamentFirewall\Enums\RuleAction;
+use SolutionForest\FilamentFirewall\Filament\Resources\Concerns\HasScopeSelection;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource\Pages\ManageFirewallRules;
 use SolutionForest\FilamentFirewall\FilamentFirewall;
 use SolutionForest\FilamentFirewall\FilamentFirewallPlugin;
@@ -43,6 +45,8 @@ use UnitEnum;
 
 class FirewallRuleResource extends Resource
 {
+    use HasScopeSelection;
+
     protected static ?string $model = FirewallRule::class;
 
     // Generic library model uses explicit `scope` column via plugin callback rather than a fixed tenant relationship.
@@ -133,6 +137,14 @@ class FirewallRuleResource extends Resource
     {
         return $schema
             ->components([
+                Select::make('scope')
+                    ->label(self::scopeFieldLabel())
+                    ->options(static fn (): array => FilamentFirewallPlugin::current()?->getScopeOptions() ?? [])
+                    ->placeholder(FilamentFirewallPlugin::globalScopeLabel())
+                    ->default(static fn (): ?string => FilamentFirewallPlugin::current()?->defaultFormScope())
+                    ->helperText('Leave empty to apply the rule everywhere.')
+                    ->visible(static fn (): bool => self::managesScopes()),
+
                 TextInput::make('ip')
                     ->label(self::trans('filament-firewall::filament-firewall.form.field.ip', 'IP Address (IPv4 or IPv6)'))
                     ->default(static fn (): string => IpAddress::fromRequest())
@@ -155,7 +167,7 @@ class FirewallRuleResource extends Resource
                             if ($record instanceof FirewallRule && $record->exists) {
                                 $replacement = null;
 
-                                if ($action === RuleAction::Allow->value && ! self::stateIsExpired($get('expires_at'))) {
+                                if ($action === RuleAction::Allow->value && ! self::stateIsExpired($get('expires_at')) && self::selectedScopeAffectsCurrentRequest($get)) {
                                     try {
                                         $replacement = IpAddress::formatCidr($value, $prefix);
                                     } catch (\InvalidArgumentException) {
@@ -174,7 +186,12 @@ class FirewallRuleResource extends Resource
                                 return;
                             }
 
-                            $scope = FilamentFirewallPlugin::current()?->resolvePanelScope();
+                            if (! self::selectedScopeAffectsCurrentRequest($get)) {
+                                return;
+                            }
+
+                            $plugin = FilamentFirewallPlugin::current();
+                            $scope = $plugin !== null && $plugin->managesScopes() ? $plugin->resolveFirewallScope() : $plugin?->resolvePanelScope();
 
                             if (app(FilamentFirewall::class)->wouldLockOutCurrentRequest($value, $prefix, $scope)) {
                                 $fail(self::trans(
@@ -253,6 +270,8 @@ class FirewallRuleResource extends Resource
                     ->searchable()
                     ->sortable(),
 
+                self::scopeColumn(),
+
                 TextColumn::make('action')
                     ->label(self::trans('filament-firewall::filament-firewall.table.column.action', 'Action'))
                     ->badge()
@@ -285,6 +304,7 @@ class FirewallRuleResource extends Resource
             ])
             ->defaultSort('id', 'desc')
             ->filters([
+                self::scopeFilter(),
                 SelectFilter::make('action')
                     ->options([
                         RuleAction::Allow->value => RuleAction::Allow->label(),
@@ -331,15 +351,7 @@ class FirewallRuleResource extends Resource
                 SoftDeletingScope::class,
             ]);
 
-        $scope = FilamentFirewallPlugin::current()?->resolvePanelScope();
-
-        if ($scope !== null) {
-            $query->where('scope', $scope);
-        } else {
-            $query->whereNull('scope');
-        }
-
-        return $query;
+        return self::applyScopeConstraint($query);
     }
 
     public static function getPages(): array
@@ -376,6 +388,23 @@ class FirewallRuleResource extends Resource
         }
 
         return app(FilamentFirewall::class)->wouldLoseAllowlistAccess($ids, $replacementCidr, $plugin->resolveFirewallScope());
+    }
+
+    /**
+     * Whether the scope picked in the form is evaluated for the admin's own request (always true when the
+     * panel does not manage several scopes).
+     */
+    private static function selectedScopeAffectsCurrentRequest(Get $get): bool
+    {
+        $plugin = FilamentFirewallPlugin::current();
+
+        if ($plugin === null || ! $plugin->managesScopes()) {
+            return true;
+        }
+
+        $selected = $get('scope');
+
+        return $plugin->scopeAffectsCurrentRequest(is_string($selected) && trim($selected) !== '' ? trim($selected) : null);
     }
 
     /**

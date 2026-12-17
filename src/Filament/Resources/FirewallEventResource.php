@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Model;
 use SolutionForest\FilamentFirewall\Ai\AiException;
 use SolutionForest\FilamentFirewall\Ai\AiManager;
 use SolutionForest\FilamentFirewall\Enums\RuleAction;
+use SolutionForest\FilamentFirewall\Filament\Resources\Concerns\HasScopeSelection;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallEventResource\Pages\ListFirewallEvents;
 use SolutionForest\FilamentFirewall\FilamentFirewall;
 use SolutionForest\FilamentFirewall\FilamentFirewallPlugin;
@@ -28,6 +29,8 @@ use UnitEnum;
 
 class FirewallEventResource extends Resource
 {
+    use HasScopeSelection;
+
     protected static ?string $model = FirewallEvent::class;
 
     protected static bool $isScopedToTenant = false;
@@ -101,6 +104,8 @@ class FirewallEventResource extends Resource
                     ->searchable()
                     ->sortable(),
 
+                self::scopeColumn(),
+
                 TextColumn::make('reason')
                     ->label('Reason')
                     ->badge()
@@ -132,6 +137,7 @@ class FirewallEventResource extends Resource
             ])
             ->defaultSort('id', 'desc')
             ->filters([
+                self::scopeFilter(),
                 SelectFilter::make('reason')
                     ->options([
                         FirewallEvent::REASON_DENY_RULE => 'Deny rule',
@@ -171,9 +177,10 @@ class FirewallEventResource extends Resource
                     ->requiresConfirmation()
                     ->visible(static fn (): bool => AuthorizesFirewall::canManage())
                     ->action(static function (FirewallEvent $record): void {
-                        $scope = FilamentFirewallPlugin::current()?->resolvePanelScope();
+                        $scope = self::scopeForRecord($record->scope);
+                        $affectsAdmin = FilamentFirewallPlugin::current()?->scopeAffectsCurrentRequest($scope) ?? true;
 
-                        if (app(FilamentFirewall::class)->wouldLockOutCurrentRequest($record->ip, null, $scope)) {
+                        if ($affectsAdmin && app(FilamentFirewall::class)->wouldLockOutCurrentRequest($record->ip, null, $scope)) {
                             Notification::make()
                                 ->danger()
                                 ->title('Refused self-lockout')
@@ -205,7 +212,7 @@ class FirewallEventResource extends Resource
                     ->requiresConfirmation()
                     ->visible(static fn (): bool => AuthorizesFirewall::canManage())
                     ->action(static function (FirewallEvent $record): void {
-                        $scope = FilamentFirewallPlugin::current()?->resolvePanelScope();
+                        $scope = self::scopeForRecord($record->scope);
                         $actorId = auth()->id();
 
                         FirewallRule::query()->create([
@@ -235,15 +242,7 @@ class FirewallEventResource extends Resource
         /** @var Builder<FirewallEvent> $query */
         $query = parent::getEloquentQuery();
 
-        $scope = FilamentFirewallPlugin::current()?->resolvePanelScope();
-
-        if ($scope !== null) {
-            $query->where('scope', $scope);
-        } else {
-            $query->whereNull('scope');
-        }
-
-        return $query;
+        return self::applyScopeConstraint($query);
     }
 
     public static function getPages(): array
