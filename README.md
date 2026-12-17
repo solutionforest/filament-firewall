@@ -105,6 +105,21 @@ FilamentFirewallPlugin::make()
 - `domains()` registers the request resolver for you, unless you already called
   `FilamentFirewall::resolveScopeUsing()`, in which case yours is kept.
 
+**Super admin vs. domain admins.** By default every authorized admin manages all listed domains. To let only
+super admins see everything, add `manageAllScopesUsing()`:
+
+```php
+FilamentFirewallPlugin::make()
+    ->domains([...])
+    ->manageAllScopesUsing(fn ($user): bool => $user->is_super_admin);
+```
+
+| Who | Where they sign in | What they see and manage |
+| --- | --- | --- |
+| Super admin | any host | rules of every listed domain + global rules, with the **Applies to** picker |
+| Other admins | `shop.example.com/admin` | only Shop's rules and blocked requests; new rules are always saved for Shop |
+| Other admins | a host that is not listed | the firewall pages are hidden |
+
 For scopes that are not hostnames (tenants, sites), use `->scopes(['site:1' => 'Main site', ...])` together with
 `FilamentFirewall::resolveScopeUsing()`. Login-lockout bans from `filament-loginguard` and rules pulled by the
 ForestFirewall connector are global by default (`connector.scope` changes the connector's scope). The CLI

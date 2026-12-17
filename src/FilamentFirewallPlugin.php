@@ -17,6 +17,7 @@ use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource;
 use SolutionForest\FilamentFirewall\Middleware\AllowlistPanelFirewall;
 use SolutionForest\FilamentFirewall\Middleware\ProtectPanelWithFirewall;
 use SolutionForest\FilamentFirewall\Middleware\SecurityHeaders;
+use SolutionForest\FilamentFirewall\Support\AuthorizesFirewall;
 
 /**
  * Multi-panel, multi-tenant Filament v5 plugin for Solution Forest Filament Firewall.
@@ -54,6 +55,9 @@ class FilamentFirewallPlugin implements Plugin
     protected array|Closure|null $scopes = null;
 
     protected bool $resolvesScopeByHost = false;
+
+    /** @var (Closure(Authenticatable): bool)|null */
+    protected ?Closure $manageAllScopesUsing = null;
 
     public function getId(): string
     {
@@ -178,14 +182,57 @@ class FilamentFirewallPlugin implements Plugin
         return $this;
     }
 
+    /**
+     * Decide per user who may manage every scope listed in `scopes()` / `domains()` (e.g. a super admin).
+     * Everyone else is locked to the scope of the domain they are browsing: they only see and create that
+     * domain's rules, and the firewall pages are hidden on hosts that are not listed.
+     * Without this callback, every authorized user manages all listed scopes.
+     *
+     * @param  (Closure(Authenticatable): bool)|null  $callback
+     */
+    public function manageAllScopesUsing(?Closure $callback): static
+    {
+        $this->manageAllScopesUsing = $callback;
+
+        return $this;
+    }
+
+    public function canManageAllScopes(): bool
+    {
+        if (! $this->manageAllScopesUsing instanceof Closure) {
+            return true;
+        }
+
+        return AuthorizesFirewall::userPasses($this->manageAllScopesUsing);
+    }
+
+    /**
+     * True when scopes are configured but the current user may only manage the scope of the current domain.
+     */
+    public function isLockedToCurrentScope(): bool
+    {
+        return ! $this->hasScopeResolver() && $this->getScopeOptions() !== [] && ! $this->canManageAllScopes();
+    }
+
+    /**
+     * A locked user on a host that is not one of the configured scopes has nothing they may manage.
+     */
+    public function hasNoAccessibleScope(): bool
+    {
+        return $this->isLockedToCurrentScope() && $this->resolvePanelScope() === null;
+    }
+
     public static function hostScope(string $host): string
     {
         return 'host:'.strtolower(trim($host));
     }
 
+    /**
+     * Whether the current user picks from several scopes in this panel (see `manageAllScopesUsing()`).
+     */
     public function managesScopes(): bool
     {
-        return $this->getScopeOptions() !== [];
+        return $this->getScopeOptions() !== [] && $this->canManageAllScopes();
     }
 
     /**
@@ -369,7 +416,13 @@ class FilamentFirewallPlugin implements Plugin
     public function resolvePanelScope(): ?string
     {
         if (! $this->scopeUsing instanceof Closure) {
-            return null;
+            if (! $this->isLockedToCurrentScope()) {
+                return null;
+            }
+
+            $current = app(FilamentFirewall::class)->resolveScope(request());
+
+            return $current !== null && array_key_exists($current, $this->getScopeOptions()) ? $current : null;
         }
 
         $scope = ($this->scopeUsing)();

@@ -21,6 +21,10 @@ final class AuthorizesFirewall
 {
     public static function canView(): bool
     {
+        if (FilamentFirewallPlugin::current()?->hasNoAccessibleScope() ?? false) {
+            return false;
+        }
+
         $callback = FilamentFirewallPlugin::current()?->getAuthorizeViewCallback();
 
         if ($callback instanceof Closure) {
@@ -38,6 +42,10 @@ final class AuthorizesFirewall
 
     public static function canManage(): bool
     {
+        if (FilamentFirewallPlugin::current()?->hasNoAccessibleScope() ?? false) {
+            return false;
+        }
+
         $callback = FilamentFirewallPlugin::current()?->getAuthorizeManageCallback();
 
         if ($callback instanceof Closure) {
@@ -91,6 +99,14 @@ final class AuthorizesFirewall
         return $user instanceof Authenticatable
             && method_exists($user, 'can')
             && (bool) $user->can($ability);
+    }
+
+    /**
+     * @param  Closure(Authenticatable): bool  $callback
+     */
+    public static function userPasses(Closure $callback): bool
+    {
+        return self::evaluateCallback($callback);
     }
 
     /**

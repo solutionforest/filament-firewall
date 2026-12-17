@@ -8,7 +8,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use SolutionForest\FilamentFirewall\Enums\RuleAction;
 use SolutionForest\FilamentFirewall\Facades\FilamentFirewall;
+use SolutionForest\FilamentFirewall\Filament\Resources\FirewallEventResource;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallEventResource\Pages\ListFirewallEvents;
+use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource;
 use SolutionForest\FilamentFirewall\Filament\Resources\FirewallRuleResource\Pages\ManageFirewallRules;
 use SolutionForest\FilamentFirewall\FilamentFirewallPlugin;
 use SolutionForest\FilamentFirewall\Models\FirewallEvent;
@@ -135,4 +137,62 @@ it('bans an IP from the blocked requests log on the domain where it was blocked'
         ->callTableAction('banIp', $event);
 
     expect(FirewallRule::query()->where('ip', '203.0.113.50')->value('scope'))->toBe('host:api.example.test');
+});
+
+describe('domain admins locked to their own domain', function (): void {
+    beforeEach(function (): void {
+        FilamentFirewallPlugin::get()->manageAllScopesUsing(static fn ($user): bool => (bool) $user->is_super_admin);
+
+        $this->actingAs(TestUser::query()->create([
+            'name' => 'Shop admin',
+            'email' => 'shop@example.test',
+            'password' => bcrypt('secret'),
+            'is_super_admin' => false,
+        ]));
+
+        $this->global = FirewallRule::query()->create(['ip' => '192.0.2.1', 'action' => RuleAction::Deny]);
+        $this->shop = FirewallRule::query()->create(['scope' => 'host:localhost', 'ip' => '192.0.2.2', 'action' => RuleAction::Deny]);
+        $this->api = FirewallRule::query()->create(['scope' => 'host:api.example.test', 'ip' => '192.0.2.3', 'action' => RuleAction::Deny]);
+    });
+
+    it('only shows the rules of the domain being browsed', function (): void {
+        livewire(ManageFirewallRules::class)
+            ->assertCanSeeTableRecords([$this->shop])
+            ->assertCanNotSeeTableRecords([$this->global, $this->api])
+            ->assertTableColumnHidden('scope');
+    });
+
+    it('creates rules for the current domain without a picker', function (): void {
+        livewire(ManageFirewallRules::class)
+            ->mountAction(CreateAction::class)
+            ->assertSchemaComponentHidden('scope', 'mountedActionSchema0')
+            ->setActionData(['scope' => 'host:api.example.test', 'ip' => '198.51.100.20', 'action' => 'deny'])
+            ->callMountedAction()
+            ->assertHasNoActionErrors();
+
+        expect(FirewallRule::query()->where('ip', '198.51.100.20')->value('scope'))->toBe('host:localhost');
+    });
+
+    it('only shows blocked requests of the current domain', function (): void {
+        $own = FirewallEvent::query()->create(['scope' => 'host:localhost', 'ip' => '203.0.113.60', 'reason' => FirewallEvent::REASON_PROBE, 'method' => 'GET', 'path' => '/.env', 'status_code' => 404]);
+        $other = FirewallEvent::query()->create(['scope' => 'host:api.example.test', 'ip' => '203.0.113.61', 'reason' => FirewallEvent::REASON_PROBE, 'method' => 'GET', 'path' => '/.env', 'status_code' => 404]);
+
+        livewire(ListFirewallEvents::class)
+            ->assertCanSeeTableRecords([$own])
+            ->assertCanNotSeeTableRecords([$other]);
+    });
+
+    it('hides the firewall pages on a host that is not a configured domain', function (): void {
+        FilamentFirewallPlugin::get()->domains(['api.example.test']);
+
+        expect(FirewallRuleResource::canAccess())->toBeFalse()
+            ->and(FirewallEventResource::canAccess())->toBeFalse();
+    });
+
+    it('still lets a super admin manage every domain', function (): void {
+        $this->actingAs(TestUser::query()->where('is_super_admin', true)->firstOrFail());
+
+        livewire(ManageFirewallRules::class)
+            ->assertCanSeeTableRecords([$this->global, $this->shop, $this->api]);
+    });
 });
